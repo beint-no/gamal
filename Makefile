@@ -1,0 +1,21 @@
+.PHONY: build test vet install clean
+
+VERSION ?= 0.1.6
+LDFLAGS := -s -w -X github.com/beint-no/gamal/internal/version.Version=$(VERSION)
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o gamal ./cmd/gamal
+
+test:
+	go test ./...
+
+vet:
+	go vet ./...
+
+install: build
+	install -d -m 0755 "$$HOME/.local/bin"
+	install -m 0755 gamal "$$HOME/.local/bin/gamal"
+
+clean:
+	rm -f gamal
+	rm -rf dist
