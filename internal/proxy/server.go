@@ -258,23 +258,63 @@ func (s *Server) serve(rec *recorder, r *http.Request, info *requestLog) {
 		return
 	}
 
-	t, stopMessage := svc.acquire()
-	if t == nil {
-		message := ""
-		if stopMessage != nil {
-			message = *stopMessage
+	// A target that cannot be reached is tried again for a moment: a container that restarts or
+	// is replaced outside a deploy then costs its callers a short wait instead of an error.
+	deadline := time.Now().Add(unreachedRetryWindow)
+	for {
+		t, stopMessage := svc.acquire()
+		if t == nil {
+			message := ""
+			if stopMessage != nil {
+				message = *stopMessage
+			}
+			writeError(rec, http.StatusServiceUnavailable, message)
+			return
 		}
-		writeError(rec, http.StatusServiceUnavailable, message)
+		info.target = t.addr
+		info.requestHeaders = t.opts.LogRequestHeaders
+		info.responseHeaders = t.opts.LogResponseHeaders
+		reached := s.forward(rec, r, t)
+		t.release()
+		if reached {
+			r.Body.Close()
+			return
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(unreachedRetryInterval):
+			if time.Now().Before(deadline) {
+				continue
+			}
+		}
+		r.Body.Close()
+		slog.Error("Target unreachable", "target", t.addr, "path", r.URL.Path)
+		writeError(rec, http.StatusBadGateway, "")
 		return
 	}
-	defer t.release()
-	info.target = t.addr
-	info.requestHeaders = t.opts.LogRequestHeaders
-	info.responseHeaders = t.opts.LogResponseHeaders
-	s.forward(rec, r, t)
 }
 
-func (s *Server) forward(rec *recorder, r *http.Request, t *target) {
+const (
+	unreachedRetryWindow   = 5 * time.Second
+	unreachedRetryInterval = 100 * time.Millisecond
+)
+
+// forward sends the request to t. It reports false, with nothing written, when t could not be
+// reached and the request can be sent again.
+func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached bool) {
+	// A request can be sent again when it has no body or its body is held in memory.
+	resendable := !hasBody(r)
+	if body, ok := r.Body.(*bufferedBody); ok {
+		resendable = body.rewind()
+	} else if t.opts.BufferRequests && hasBody(r) {
+		body, err := bufferRequestBody(r, t.opts.MaxMemoryBufferSize, t.opts.MaxRequestBodySize)
+		if err != nil {
+			s.requestBodyError(rec, r, err)
+			return true
+		}
+		r.Body = body
+		resendable = body.file == nil
+	}
 	if r.Header.Get("Upgrade") != "" {
 		// A drain closes upgraded connections by cancelling them.
 		ctx, cancel := context.WithCancel(r.Context())
@@ -283,24 +323,23 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) {
 		defer t.removeUpgrade(&cancel)
 		r = r.WithContext(ctx)
 	}
-
-	if t.opts.BufferRequests && hasBody(r) {
-		body, err := bufferRequestBody(r, t.opts.MaxMemoryBufferSize, t.opts.MaxRequestBodySize)
-		if err != nil {
-			s.requestBodyError(rec, r, err)
-			return
-		}
-		defer body.Close()
-		r.Body = body
+	var try *attempt
+	if resendable {
+		try = &attempt{}
+		r = r.WithContext(context.WithValue(r.Context(), attemptKey{}, try))
 	}
+	unreached := func() bool { return try != nil && try.unreached }
 
 	if !t.opts.BufferResponses {
 		t.proxy.ServeHTTP(rec, r)
-		return
+		return !unreached()
 	}
 	buffered := newBufferedResponse(rec, t.opts.MaxMemoryBufferSize, t.opts.MaxResponseBodySize)
 	defer buffered.release()
 	t.proxy.ServeHTTP(buffered, r)
+	if unreached() {
+		return false
+	}
 	if err := buffered.send(); err != nil {
 		if errors.Is(err, errBodyTooLarge) {
 			slog.Info("Response exceeded max response limit", "path", r.URL.Path)
@@ -312,6 +351,7 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) {
 		header.Del("Content-Encoding")
 		writeError(rec, http.StatusInternalServerError, "")
 	}
+	return true
 }
 
 func (s *Server) requestBodyError(rec *recorder, r *http.Request, err error) {

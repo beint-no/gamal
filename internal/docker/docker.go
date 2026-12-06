@@ -358,12 +358,6 @@ func ProxyDeploy(cfg *config.Config, role config.Role, targetID string) []string
 	if p.MaxResponseBody != "" {
 		args = append(args, "--max-response-body="+p.MaxResponseBody)
 	}
-	for _, pp := range p.PathPrefixes {
-		args = append(args, "--path-prefix="+pp)
-	}
-	if p.StripPathPrefix != nil {
-		args = append(args, boolFlag("strip-path-prefix", *p.StripPathPrefix)...)
-	}
 	if p.ForwardHeaders != nil {
 		args = append(args, boolFlag("forward-headers", *p.ForwardHeaders)...)
 	}
@@ -450,12 +444,6 @@ func hostPath(p string) string {
 
 func ProxyStartOrRun(cfg *config.Config) string {
 	return "docker container start " + config.ProxyContainerName + " || " + ProxyRun(cfg)
-}
-
-func SetupLocalRegistry(port int) []string {
-	return []string{"sh", "-c",
-		fmt.Sprintf("docker start gamal-registry || docker run --detach -p 127.0.0.1:%d:5000 --name gamal-registry registry:3", port),
-	}
 }
 
 func AcquireLock(dir, detailsB64 string) string {

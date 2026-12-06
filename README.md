@@ -49,11 +49,6 @@ proxy:
     requests: true
     responses: true
 
-registry:
-  server: 127.0.0.1:5000
-  username: local
-  password: local
-
 builder:
   arch: amd64
   context: "."
@@ -79,6 +74,11 @@ network shared by the proxy and the apps, `gamal` by default). A destination
 overlay `config/deploy.<destination>.yml` is merged over the base file with
 `-d <destination>`, which also reads `.gamal/secrets.<destination>`.
 
+A key gamal does not know is an error, so a misspelt setting cannot be silently
+ignored. Only `service` and `servers` are required: `image` defaults to the
+service name, and a `registry` (`server`, `username`, `password`) is needed
+only to deploy to hosts other than the one gamal runs on.
+
 `gamal config` prints the resolved configuration. Containers receive
 `GAMAL_VERSION`, `GAMAL_CONTAINER_NAME`, `GAMAL_HOST` and, with a destination,
 `GAMAL_DESTINATION`. Hooks in `.gamal/hooks` run around deploys with
@@ -100,8 +100,8 @@ CLI version. Use `--hosts`, `--roles`, or `--primary` to limit a command, and
 `--config-file` to use a non-default config path.
 
 For a same-host deployment, use the Docker builder driver. gamal builds into
-the local Docker engine and skips the registry push/pull round trip when every
-target is local.
+the local Docker engine and runs the image from there; nothing is pushed or
+pulled.
 
 ## Commands
 
@@ -133,13 +133,18 @@ and `destination`, and attached to the `gamal` Docker network.
 gamal-proxy routes each host name to the one running container of its
 service, with Let's Encrypt certificates. A deploy starts the new container,
 waits for its health check, switches traffic, and lets the old container
-finish its requests. Each service has one target; there are no path
+finish its requests. A request whose target cannot be reached, because its
+container is restarting or was replaced outside a deploy, is tried again for
+up to five seconds before it fails, as long as it has no body or its body was
+buffered in memory. Each service has one target; there are no path
 prefixes, rollouts, custom certificates, HTTP/3 or metrics.
 
 The proxy is the gamal binary itself, run as `gamal proxyd` in the
-`gamal-proxy` container. The first deploy builds the image `gamal-proxy:<version>`
-on the host from the running binary, so there is nothing to pull and the proxy
-always matches the gamal that deploys. gamal must run on Linux to build it.
+`gamal-proxy` container. The first deploy builds the image
+`gamal-proxy:<revision>` on the host from the running binary, so there is
+nothing to pull. The revision identifies the proxy's own code, so it changes
+only in gamal releases that change the proxy. gamal must run on Linux to build
+the image.
 
 The container runs as the deploying user and keeps everything in plain files
 of that user:
@@ -154,8 +159,8 @@ of that user:
 `docker logs gamal-proxy` holds the proxy's own events (starts, deploys,
 errors) but not requests.
 
-After upgrading gamal, a deploy says when the running proxy is from another
-release. Replace it with:
+After upgrading to a gamal with a changed proxy, a deploy says that the running
+proxy is older. Replace it with:
 
 ```sh
 gamal proxy image     # optional: build ahead, so the reboot only swaps containers

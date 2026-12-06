@@ -34,7 +34,7 @@ func (e *Engine) ProxyBoot(ctx context.Context) error {
 			return nil
 		}
 		if e.Opt.DryRun {
-			if !e.Cfg.RegistryIsLoopbackNamed() && !e.allHostsLocal() {
+			if e.useRegistry() {
 				if err := e.loginRemote(ctx); err != nil {
 					return err
 				}

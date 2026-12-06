@@ -436,7 +436,7 @@ registry:
   password: local
 `)
 	_, err := config.Load(config.LoadOptions{Root: dir, Version: "v1", SkipSecrets: true})
-	if err == nil || !strings.Contains(err.Error(), "custom TLS certificates are not supported") {
+	if err == nil || !strings.Contains(err.Error(), "proxy/ssl: should be true or false") {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -495,4 +495,24 @@ func runGit(t *testing.T, dir string, args ...string) {
 
 func join(args []string) string {
 	return strings.Join(args, " ")
+}
+
+func TestUnknownKeysAreRejectedAndTheRegistryIsOptional(t *testing.T) {
+	cfg := loadFixture(t, "service: shop\nservers: [127.0.0.1]\nenv:\n  PLAIN: \"1\"\n", "")
+	if cfg.AbsoluteImage() != "shop:abc123def" {
+		t.Errorf("image %s", cfg.AbsoluteImage())
+	}
+	for yml, want := range map[string]string{
+		"service: shop\nservers: [127.0.0.1]\nnetwrok: x\n":                           "unknown key netwrok",
+		"service: shop\nservers: [127.0.0.1]\nproxy:\n  healthcheck:\n    pth: /up\n": "unknown key proxy/healthcheck/pth",
+		"service: shop\nservers:\n  web:\n    hosts: [127.0.0.1]\n    optons: {}\n":   "unknown key servers/web/optons",
+		"service: shop\nservers: [127.0.0.1]\nenv:\n  clear: {}\n  tags: {}\n":        "unknown key env/tags",
+	} {
+		dir := t.TempDir()
+		write(t, dir, "config/deploy.yml", yml)
+		_, err := config.Load(config.LoadOptions{Root: dir, Version: "v1", SkipSecrets: true})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %s", yml, err, want)
+		}
+	}
 }
