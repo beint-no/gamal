@@ -400,6 +400,19 @@ func ProxyStop(cfg *config.Config, role config.Role, drain string, message strin
 	return args
 }
 
+// proxyImage is a shell expression for the proxy image a host is set to run.
+func proxyImage(cfg *config.Config) string {
+	dir := cfg.ProxyHostDir()
+	return "$(cat " + path.Join(dir, "image") + " 2>/dev/null || echo " + config.ProxyImageDefault + "):$(cat " + path.Join(dir, "image_version") + " 2>/dev/null || echo " + config.ProxyDefaultVersion + ")"
+}
+
+// ProxyEnsureImage makes the proxy image available without touching the running proxy. A
+// locally built image such as gamal-proxy cannot be pulled, so its absence must stop a reboot
+// before the old container is gone.
+func ProxyEnsureImage(cfg *config.Config) string {
+	return `image="` + proxyImage(cfg) + `"; docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"`
+}
+
 func ProxyRunFromFiles(cfg *config.Config) string {
 	optsDefault := fmt.Sprintf("--publish %d:%d --publish %d:%d --log-opt max-size=%s",
 		config.DefaultHTTPPort, config.DefaultHTTPPort,
@@ -410,7 +423,7 @@ func ProxyRunFromFiles(cfg *config.Config) string {
 	return strings.Join([]string{
 		"echo",
 		"$(cat " + path.Join(dir, "options") + " 2>/dev/null || echo " + shell.Quote(optsDefault) + ")",
-		"$(cat " + path.Join(dir, "image") + " 2>/dev/null || echo " + config.ProxyImageDefault + "):$(cat " + path.Join(dir, "image_version") + " 2>/dev/null || echo " + config.ProxyDefaultVersion + ")",
+		proxyImage(cfg),
 		"$(cat " + path.Join(dir, "run_command") + " 2>/dev/null || true)",
 		"| xargs docker run --name", config.ProxyContainerName,
 		"--network", Network,

@@ -496,3 +496,17 @@ func (e *recordingExecutor) Stream(context.Context, string, remote.Command, io.W
 func (e *recordingExecutor) Interactive(context.Context, string, remote.Command) error { return nil }
 func (e *recordingExecutor) IsLocal(string) bool                                       { return true }
 func (e *recordingExecutor) Close() error                                              { return nil }
+
+func TestGamalProxyImageIsExemptFromKamalProxyVersions(t *testing.T) {
+	for image, want := range map[string]bool{
+		"gamal-proxy:0.2.0":                true,
+		"127.0.0.1:5000/gamal-proxy:0.2.0": true,
+		"gamal-proxy":                      true,
+		"basecamp/kamal-proxy:v0.10.3":     false,
+		"registry:5000/kamal-proxy":        false,
+	} {
+		if got := isGamalProxyImage(image); got != want {
+			t.Errorf("isGamalProxyImage(%q) = %v, want %v", image, got, want)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -53,7 +54,7 @@ func (e *Engine) ProxyBoot(ctx context.Context) error {
 				if i := strings.LastIndex(img, ":"); i >= 0 {
 					ver = img[i+1:]
 				}
-				if config.CompareVersions(ver, config.ProxyMinVersion) < 0 {
+				if !isGamalProxyImage(img) && config.CompareVersions(ver, config.ProxyMinVersion) < 0 {
 					return fmt.Errorf("kamal-proxy version %s is too old, run `gamal proxy reboot` to update to at least %s", ver, config.ProxyMinVersion)
 				}
 				// Fast path: kamal-proxy is already running on the kamal network.
@@ -80,6 +81,16 @@ func (e *Engine) ProxyBoot(ctx context.Context) error {
 			return e.runScript(ctx, host, docker.ProxyRunFromFiles(e.Cfg))
 		})
 	})
+}
+
+// isGamalProxyImage reports whether the proxy container runs gamal-proxy, which is versioned
+// with gamal rather than with kamal-proxy.
+func isGamalProxyImage(image string) bool {
+	repo := image
+	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
+		repo = repo[:i]
+	}
+	return path.Base(repo) == "gamal-proxy"
 }
 
 func mustCaptureIgnore(e *Engine, ctx context.Context, host string, argv []string) string {
@@ -113,6 +124,9 @@ func (e *Engine) ProxyReboot(ctx context.Context) error {
 			return err
 		}
 		err := e.eachHost(ctx, hosts, func(ctx context.Context, host string) error {
+			if err := e.runScript(ctx, host, docker.ProxyEnsureImage(e.Cfg)); err != nil {
+				return fmt.Errorf("proxy image is not available on %s, so the running proxy was left alone: %w", host, err)
+			}
 			_ = e.audit(ctx, host, "Rebooted proxy")
 			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.StopProxy(), IgnoreError: true})
 			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.RemoveProxy(), IgnoreError: true})
