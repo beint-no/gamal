@@ -209,9 +209,6 @@ func (c *Config) Validate() error {
 	if c.RetainContainers < 1 {
 		return fmt.Errorf("must retain at least 1 container")
 	}
-	if err := c.ProtocolOK(); err != nil {
-		return err
-	}
 	if c.Builder.Remote != "" {
 		return fmt.Errorf("remote builders are not supported; build natively on the deploy host")
 	}

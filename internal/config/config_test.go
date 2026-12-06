@@ -30,7 +30,7 @@ func loadFixture(t *testing.T, yml, secrets string) *config.Config {
 	dir := t.TempDir()
 	write(t, dir, "config/deploy.yml", yml)
 	if secrets != "" {
-		write(t, dir, ".kamal/secrets", secrets)
+		write(t, dir, ".gamal/secrets", secrets)
 	}
 	cfg, err := config.Load(config.LoadOptions{
 		Root:    dir,
@@ -46,7 +46,6 @@ func loadFixture(t *testing.T, yml, secrets string) *config.Config {
 const singleHostApp = `
 service: shop
 image: shop
-minimum_version: 2.12.0
 retain_containers: 1
 
 servers:
@@ -124,7 +123,6 @@ func TestServersOptionsAndHosts(t *testing.T) {
 	yml := `
 service: billing
 image: billing
-minimum_version: 2.12.0
 retain_containers: 1
 deploy_timeout: 180
 servers:
@@ -176,12 +174,12 @@ env:
 	joined := join(args)
 	for _, want := range []string{
 		"--name billing-web-abc123def",
-		"--network kamal",
+		"--network gamal",
 		"--network billing-ipv6",
 		"--volume /var/lib/billing-logs:/var/log/billing",
 		"--label service=billing",
 		"--env PRODUCTION=true",
-		"--env-file .kamal/apps/billing/env/roles/web.env",
+		"--env-file .gamal/apps/billing/env/roles/web.env",
 		"127.0.0.1:5000/billing:abc123def",
 	} {
 		if !strings.Contains(joined, want) {
@@ -251,7 +249,7 @@ env:
     API_URL: https://api-test.example.com
   secret: [DB_PASSWORD_PROD]
 `)
-	write(t, dir, ".kamal/secrets.staging", "DB_PASSWORD_PROD=x\n")
+	write(t, dir, ".gamal/secrets.staging", "DB_PASSWORD_PROD=x\n")
 	cfg, err := config.Load(config.LoadOptions{
 		Root:        dir,
 		File:        "config/deploy.yml",
@@ -273,7 +271,7 @@ env:
 	if cfg.Roles[0].Env.Clear["PRODUCTION"] != "false" {
 		t.Fatalf("env overlay %v", cfg.Roles[0].Env.Clear)
 	}
-	if cfg.LockDir() != ".kamal/lock-billing-test-staging" {
+	if cfg.LockDir() != ".gamal/lock-billing-test-staging" {
 		t.Fatalf("lock dir %q", cfg.LockDir())
 	}
 	if cfg.Roles[0].ContainerName(cfg, "v1") != "billing-test-web-staging-v1" {
@@ -299,7 +297,7 @@ func TestEnvFile(t *testing.T) {
 func TestAbsoluteConfigInfersRoot(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "config/deploy.yml", singleHostApp)
-	write(t, dir, ".kamal/secrets", "API_KEY=k\nDB_PASSWORD_PROD=p\n")
+	write(t, dir, ".gamal/secrets", "API_KEY=k\nDB_PASSWORD_PROD=p\n")
 	cfg, err := config.Load(config.LoadOptions{
 		File:    filepath.Join(dir, "config/deploy.yml"),
 		Version: "v",

@@ -22,7 +22,7 @@ func performanceEngine(exec remote.Executor) *Engine {
 	return &Engine{
 		Cfg: &config.Config{
 			Service: "app", Version: "v2", Destination: "staging",
-			PrimaryRole: "web", RunDirectory: ".kamal", DeployTimeout: time.Second,
+			PrimaryRole: "web", RunDirectory: ".gamal", Network: "gamal", DeployTimeout: time.Second,
 			Roles: []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
@@ -235,8 +235,8 @@ func TestProxyBootFastPathUsesOneInspect(t *testing.T) {
 		Cfg: &config.Config{
 			Service:      "app",
 			Version:      "v1",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
 			Roles: []config.Role{{
 				Name:  "web",
 				Hosts: []string{"local"},

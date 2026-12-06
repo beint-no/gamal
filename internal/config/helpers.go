@@ -159,30 +159,6 @@ func globAny(filters []string, value string) bool {
 	return false
 }
 
-func CompareVersions(a, b string) int {
-	as := strings.TrimPrefix(a, "v")
-	bs := strings.TrimPrefix(b, "v")
-	ap := strings.Split(as, ".")
-	bp := strings.Split(bs, ".")
-	n := max(len(bp), len(ap))
-	for i := range n {
-		var ai, bi int
-		if i < len(ap) {
-			ai, _ = strconv.Atoi(ap[i])
-		}
-		if i < len(bp) {
-			bi, _ = strconv.Atoi(bp[i])
-		}
-		if ai < bi {
-			return -1
-		}
-		if ai > bi {
-			return 1
-		}
-	}
-	return 0
-}
-
 func destinationFile(base, dest string) string {
 	ext := filepath.Ext(base)
 	return strings.TrimSuffix(base, ext) + "." + dest + ext

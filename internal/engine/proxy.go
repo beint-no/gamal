@@ -14,8 +14,6 @@ import (
 	"github.com/beint-no/gamal/internal/shell"
 )
 
-const ensureNetworkScript = "docker network inspect kamal >/dev/null 2>&1 || docker network create kamal"
-
 func (e *Engine) ProxyBoot(ctx context.Context) error {
 	return e.withLock(ctx, func() error {
 		proxyHosts := e.Cfg.ProxyHosts()
@@ -27,7 +25,7 @@ func (e *Engine) ProxyBoot(ctx context.Context) error {
 		}
 		if len(nonProxyHosts) > 0 {
 			if err := e.eachHost(ctx, nonProxyHosts, func(ctx context.Context, host string) error {
-				return e.Exec.Run(ctx, host, remote.Command{Script: ensureNetworkScript})
+				return e.Exec.Run(ctx, host, remote.Command{Script: docker.EnsureNetwork(e.Cfg)})
 			}); err != nil {
 				return err
 			}
@@ -46,16 +44,16 @@ func (e *Engine) ProxyBoot(ctx context.Context) error {
 			})
 		}
 		return e.eachHost(ctx, proxyHosts, func(ctx context.Context, host string) error {
-			img, running, onNetwork := parseProxyState(mustCaptureIgnore(e, ctx, host, docker.InspectProxyState()))
+			img, running, onNetwork := parseProxyState(mustCaptureIgnore(e, ctx, host, docker.InspectProxyState(e.Cfg)))
 			if img != "" && img != config.ProxyImage() {
 				e.Info("%s runs %s; `gamal proxy reboot` replaces it with %s, refusing connections for about a second", host, img, config.ProxyImage())
 			}
-			// Fast path: the proxy is already running on the kamal network.
+			// Fast path: the proxy is already running on the shared network.
 			if running && onNetwork {
 				return nil
 			}
 			if !onNetwork {
-				if err := e.Exec.Run(ctx, host, remote.Command{Script: ensureNetworkScript}); err != nil {
+				if err := e.Exec.Run(ctx, host, remote.Command{Script: docker.EnsureNetwork(e.Cfg)}); err != nil {
 					return err
 				}
 			}
@@ -125,7 +123,7 @@ func (e *Engine) ProxyReboot(ctx context.Context) error {
 		if len(hosts) == 0 {
 			return nil
 		}
-		hookEnv := map[string]string{"KAMAL_HOSTS": strings.Join(hosts, ",")}
+		hookEnv := map[string]string{"GAMAL_HOSTS": strings.Join(hosts, ",")}
 		if err := e.hook(ctx, "pre-proxy-reboot", hookEnv); err != nil {
 			return err
 		}

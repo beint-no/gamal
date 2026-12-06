@@ -36,9 +36,9 @@ func TestLockIsReleasedAfterOperationContextCancellation(t *testing.T) {
 		Cfg: &config.Config{
 			Service:      "app",
 			Version:      "v1",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
-			Roles:        []config.Role{{Name: "web", Hosts: []string{"local"}}},
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},
@@ -68,9 +68,9 @@ func TestLockReleaseFailureIsReturned(t *testing.T) {
 		Cfg: &config.Config{
 			Service:      "app",
 			Version:      "v1",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
-			Roles:        []config.Role{{Name: "web", Hosts: []string{"local"}}},
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},
@@ -104,9 +104,9 @@ func TestAppStartReturnsDockerError(t *testing.T) {
 		Cfg: &config.Config{
 			Service:      "app",
 			Version:      "v1",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
-			Roles:        []config.Role{{Name: "web", Hosts: []string{"local"}}},
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},
@@ -122,9 +122,9 @@ func TestProxyBootSkipsProxyWhenDisabled(t *testing.T) {
 		Cfg: &config.Config{
 			Service:      "app",
 			Version:      "v1",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
-			Roles:        []config.Role{{Name: "web", Hosts: []string{"local"}}},
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},
@@ -136,7 +136,7 @@ func TestProxyBootSkipsProxyWhenDisabled(t *testing.T) {
 		if len(cmd.Argv) > 0 && cmd.Argv[0] == "docker" && len(cmd.Argv) > 1 && cmd.Argv[1] == "exec" {
 			t.Fatalf("unexpected proxy command: %v", cmd.Argv)
 		}
-		if cmd.Script != "" && cmd.Script != "docker network inspect kamal >/dev/null 2>&1 || docker network create kamal" && !strings.Contains(cmd.Script, "lock-app") {
+		if cmd.Script != "" && cmd.Script != "docker network inspect gamal >/dev/null 2>&1 || docker network create gamal" && !strings.Contains(cmd.Script, "lock-app") {
 			t.Fatalf("unexpected proxy script: %s", cmd.Script)
 		}
 	}
@@ -158,8 +158,8 @@ func TestProxyRemovalSkipsHostsWithOtherApps(t *testing.T) {
 	e := &Engine{
 		Cfg: &config.Config{
 			Service:      "app",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
 			Roles: []config.Role{{
 				Name:  "web",
 				Hosts: []string{"local"},
@@ -184,9 +184,9 @@ func TestAppRemovalKeepsSharedDataWhenContainersRemain(t *testing.T) {
 		Cfg: &config.Config{
 			Service:      "app",
 			Destination:  "staging",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
-			Roles:        []config.Role{{Name: "web", Hosts: []string{"local"}}},
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},
@@ -202,7 +202,7 @@ func TestAppRemovalKeepsSharedDataWhenContainersRemain(t *testing.T) {
 				strings.Contains(joined, "label=destination=staging") &&
 				strings.Contains(joined, "label=role=web")
 		}
-		if strings.Contains(joined, "docker image prune") || strings.Contains(joined, "rm -r .kamal/apps/app-staging") {
+		if strings.Contains(joined, "docker image prune") || strings.Contains(joined, "rm -r .gamal/apps/app-staging") {
 			t.Fatalf("removed shared data with remaining containers: %s", joined)
 		}
 	}
@@ -213,7 +213,7 @@ func TestAppRemovalKeepsSharedDataWhenContainersRemain(t *testing.T) {
 
 func TestDryRunDoesNotExecuteHooks(t *testing.T) {
 	dir := t.TempDir()
-	hookDir := filepath.Join(dir, ".kamal", "hooks")
+	hookDir := filepath.Join(dir, ".gamal", "hooks")
 	if err := os.MkdirAll(hookDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestDryRunDoesNotExecuteHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Engine{
-		Cfg: &config.Config{Root: dir, HooksPath: ".kamal/hooks"},
+		Cfg: &config.Config{Root: dir, HooksPath: ".gamal/hooks"},
 		Opt: Options{DryRun: true, Out: io.Discard, Err: io.Discard},
 	}
 	t.Setenv("MARKER", marker)
@@ -342,8 +342,8 @@ func TestStartNewCapturesContainerIDFromDockerRun(t *testing.T) {
 			Image:        "app",
 			Version:      "v1",
 			PrimaryRole:  "web",
-			RunDirectory: ".kamal",
-			Roles:        []config.Role{role},
+			RunDirectory: ".gamal", Network: "gamal",
+			Roles: []config.Role{role},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},
@@ -413,9 +413,9 @@ func TestPruneImagesKeepsImageReferencedByID(t *testing.T) {
 			Image:        "app",
 			Version:      "v2",
 			PrimaryRole:  "web",
-			RunDirectory: ".kamal",
-			Registry:     config.Registry{Server: "127.0.0.1:5000"},
-			Roles:        []config.Role{{Name: "web", Hosts: []string{"local"}}},
+			RunDirectory: ".gamal", Network: "gamal",
+			Registry: config.Registry{Server: "127.0.0.1:5000"},
+			Roles:    []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},
 		Exec: exec,
 		Opt:  Options{Out: io.Discard, Err: io.Discard},

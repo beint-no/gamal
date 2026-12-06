@@ -12,8 +12,6 @@ import (
 	"github.com/beint-no/gamal/internal/shell"
 )
 
-const Network = config.DockerNetwork
-
 const (
 	LockMissingExitCode = 66
 	LockHeldExitCode    = 75
@@ -26,18 +24,18 @@ func RunApp(cfg *config.Config, role config.Role, host, version, hostname string
 		"--detach",
 		"--restart", role.RestartPolicy,
 		"--name", name,
-		"--network", Network,
+		"--network", cfg.Network,
 	}
 	if hostname != "" {
 		args = append(args, "--hostname", hostname)
 	}
 	args = append(args,
-		"--env", "KAMAL_CONTAINER_NAME="+name,
-		"--env", "KAMAL_VERSION="+version,
-		"--env", "KAMAL_HOST="+host,
+		"--env", "GAMAL_CONTAINER_NAME="+name,
+		"--env", "GAMAL_VERSION="+version,
+		"--env", "GAMAL_HOST="+host,
 	)
 	if cfg.Destination != "" {
-		args = append(args, "--env", "KAMAL_DESTINATION="+cfg.Destination)
+		args = append(args, "--env", "GAMAL_DESTINATION="+cfg.Destination)
 	}
 	for _, k := range slices.Sorted(maps.Keys(role.Env.Clear)) {
 		args = append(args, "--env", k+"="+role.Env.Clear[k])
@@ -200,7 +198,7 @@ func RunExec(cfg *config.Config, role config.Role, name string, interactive, det
 	} else {
 		args = append(args, "--rm")
 	}
-	args = append(args, "--name", name, "--network", Network)
+	args = append(args, "--name", name, "--network", cfg.Network)
 	for _, k := range slices.Sorted(maps.Keys(role.Env.Clear)) {
 		args = append(args, "--env", k+"="+role.Env.Clear[k])
 	}
@@ -277,10 +275,10 @@ func InspectProxyImage() []string {
 	return []string{"docker", "inspect", config.ProxyContainerName, "--format", "{{.Config.Image}}"}
 }
 
-func InspectProxyState() []string {
+func InspectProxyState(cfg *config.Config) []string {
 	return []string{
 		"docker", "inspect", config.ProxyContainerName,
-		"--format", `{{.Config.Image}}	{{.State.Running}}	{{if .NetworkSettings.Networks}}{{if index .NetworkSettings.Networks "kamal"}}1{{end}}{{end}}`,
+		"--format", `{{.Config.Image}}	{{.State.Running}}	{{if .NetworkSettings.Networks}}{{if index .NetworkSettings.Networks "` + cfg.Network + `"}}1{{end}}{{end}}`,
 	}
 }
 
@@ -410,6 +408,12 @@ func ProxyBuildImage() []string {
 	return []string{"docker", "build", "--quiet", "--tag", config.ProxyImage(), "-"}
 }
 
+// EnsureNetwork creates the shared Docker network unless it exists.
+func EnsureNetwork(cfg *config.Config) string {
+	name := shell.Quote(cfg.Network)
+	return "docker network inspect " + name + " >/dev/null 2>&1 || docker network create " + name
+}
+
 // ProxyRun starts the proxy container. It runs as the deploying user, so its state,
 // certificates and logs are plain files of that user on the host: readable without Docker and
 // kept when the container is replaced. Extra `docker run` options, such as the ports to
@@ -425,7 +429,7 @@ func ProxyRun(cfg *config.Config) string {
 		"$(cat " + path.Join(cfg.ProxyHostDir(), "options") + " 2>/dev/null || echo " + shell.Quote(optsDefault) + ")",
 		config.ProxyImage(),
 		"| xargs docker run --name", config.ProxyContainerName,
-		"--network", Network,
+		"--network", cfg.Network,
 		"--detach",
 		"--restart", "unless-stopped",
 		"--user", `"$(id -u):$(id -g)"`,
@@ -450,7 +454,7 @@ func ProxyStartOrRun(cfg *config.Config) string {
 
 func SetupLocalRegistry(port int) []string {
 	return []string{"sh", "-c",
-		fmt.Sprintf("docker start kamal-docker-registry || docker run --detach -p 127.0.0.1:%d:5000 --name kamal-docker-registry registry:3", port),
+		fmt.Sprintf("docker start gamal-registry || docker run --detach -p 127.0.0.1:%d:5000 --name gamal-registry registry:3", port),
 	}
 }
 

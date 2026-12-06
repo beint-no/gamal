@@ -27,7 +27,6 @@ func (e *Engine) Doctor(ctx context.Context) error {
 	fmt.Fprintln(e.Opt.Out, color.Bold("config"))
 	check("service", nil, e.Cfg.Service)
 	check("image", nil, e.Cfg.AbsoluteImage())
-	check("protocol", e.Cfg.ProtocolOK(), "")
 	check("primary host", nil, e.Cfg.PrimaryHost())
 	if e.Exec.IsLocal(e.Cfg.PrimaryHost()) {
 		check("transport", nil, "local (no SSH)")
@@ -83,7 +82,7 @@ func (e *Engine) Doctor(ctx context.Context) error {
 				check(host+" gamal-proxy", nil, img)
 			}
 		}
-		for _, net := range docker.ExtraNetworks(e.Cfg.Roles) {
+		for _, net := range docker.ExtraNetworks(e.Cfg) {
 			err = e.Exec.Run(ctx, host, remote.Command{Argv: docker.NetworkInspect(net)})
 			check(host+" network "+net, err, "create this network before deploy; gamal will not invent its IPAM")
 		}

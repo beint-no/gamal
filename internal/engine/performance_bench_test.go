@@ -57,7 +57,7 @@ func (e *benchmarkExecutor) Capture(_ context.Context, _ string, cmd remote.Comm
 func benchmarkEngine(ex *benchmarkExecutor) *Engine {
 	return &Engine{
 		Cfg: &config.Config{
-			Service: "app", Version: "v2", RunDirectory: ".kamal", PrimaryRole: "web",
+			Service: "app", Version: "v2", RunDirectory: ".gamal", Network: "gamal", PrimaryRole: "web",
 			DeployTimeout: time.Second,
 			Roles:         []config.Role{{Name: "web", Hosts: []string{"local"}}},
 		},

@@ -16,16 +16,16 @@ const (
 	DefaultHTTPSPort   = 443
 	DefaultLogMaxSize  = "10m"
 	ProxyContainerName = "gamal-proxy"
-	DockerNetwork      = "kamal"
+	DefaultNetwork     = "gamal"
 	DefaultRetain      = 5
 	DefaultDeployTO    = 30 * time.Second
 	DefaultDrainTO     = 30 * time.Second
 	DefaultReadiness   = 7 * time.Second
 	DefaultRestart     = "unless-stopped"
 	DefaultPrimaryRole = "web"
-	DefaultRunDir      = ".kamal"
-	DefaultHooks       = ".kamal/hooks"
-	DefaultSecrets     = ".kamal/secrets"
+	DefaultRunDir      = ".gamal"
+	DefaultHooks       = ".gamal/hooks"
+	DefaultSecrets     = ".gamal/secrets"
 	DefaultLogReqHdrs  = "Cache-Control,Last-Modified"
 )
 
@@ -36,9 +36,10 @@ type Config struct {
 	Version     string
 	Secrets     map[string]string
 
-	Service            string
-	Image              string
-	MinimumVersion     string
+	Service string
+	Image   string
+	// Network is the Docker network that the proxy and every app container share.
+	Network            string
 	RetainContainers   int
 	DeployTimeout      time.Duration
 	DrainTimeout       time.Duration
@@ -437,14 +438,4 @@ func (c *Config) LoggingArgs(role Role) []string {
 		args = append(args, "--log-opt", k+"="+log.Options[k])
 	}
 	return args
-}
-
-func (c *Config) ProtocolOK() error {
-	if c.MinimumVersion == "" {
-		return nil
-	}
-	if CompareVersions(version.Protocol, c.MinimumVersion) < 0 {
-		return fmt.Errorf("gamal implements Kamal protocol %s, config requires %s", version.Protocol, c.MinimumVersion)
-	}
-	return nil
 }
