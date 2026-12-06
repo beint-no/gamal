@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -596,5 +597,30 @@ func writeCertificate(t *testing.T, dir, host string) {
 	os.MkdirAll(dir, 0o700)
 	if err := os.WriteFile(filepath.Join(dir, host), out.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRequestsWaitForAReplacedTargetInsteadOfFailing(t *testing.T) {
+	echo := func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		io.WriteString(w, "new:"+string(body))
+	}
+	gone := httptest.NewServer(http.NotFoundHandler())
+	goneAddr := gone.Listener.Addr().String()
+	h := newHarness(t, "")
+	h.deploy(DeployArgs{Service: "web", Target: backend(t, named("old")), Hosts: []string{"app.test"}, TargetOptions: targetOptions{BufferRequests: true}})
+	// The old container disappears before its replacement is deployed, as when two cannot run at once.
+	h.server.router.services["web"].target.Load().addr = goneAddr
+	gone.Close()
+
+	answers := make(chan string, 2)
+	go func() { answers <- readAll(t, h.request("GET", "app.test", "/", nil)) }()
+	go func() { answers <- readAll(t, h.request("POST", "app.test", "/", strings.NewReader("mail"))) }()
+	time.Sleep(300 * time.Millisecond)
+	h.deploy(DeployArgs{Service: "web", Target: backend(t, echo), Hosts: []string{"app.test"}, TargetOptions: targetOptions{BufferRequests: true}})
+	got := []string{<-answers, <-answers}
+	slices.Sort(got)
+	if strings.Join(got, ",") != "new:,new:mail" {
+		t.Errorf("got %q", got)
 	}
 }

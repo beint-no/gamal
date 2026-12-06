@@ -76,7 +76,18 @@ func hasBody(r *http.Request) bool {
 // may still read it after the handler has returned.
 type bufferedBody struct {
 	io.Reader
-	file *os.File
+	memory []byte
+	file   *os.File
+}
+
+// rewind makes a body held in memory readable from the start again. A body that spilled to
+// disk cannot be read twice: the transport closes its file.
+func (b *bufferedBody) rewind() bool {
+	if b.file != nil {
+		return false
+	}
+	b.Reader = bytes.NewReader(b.memory)
+	return true
 }
 
 func (b *bufferedBody) Close() error {
@@ -122,6 +133,7 @@ func bufferRequestBody(r *http.Request, maxMemory, maxBody int64) (*bufferedBody
 		body.Close()
 		return nil, errBodyTooLarge
 	}
+	body.memory = mem.Bytes()
 	return body, nil
 }
 

@@ -81,7 +81,6 @@ type Builder struct {
 	Provenance *string
 	SBOM       *string
 	Cache      *Cache
-	Remote     string
 }
 
 type Cache struct {
@@ -104,7 +103,6 @@ type SSH struct {
 type Proxy struct {
 	Enabled         bool
 	SSL             bool
-	CustomSSL       bool
 	Hosts           []string
 	AppPort         int
 	HealthPath      string
@@ -116,8 +114,6 @@ type Proxy struct {
 	BufferMemory    string
 	MaxRequestBody  string
 	MaxResponseBody string
-	PathPrefixes    []string
-	StripPathPrefix *bool
 	ForwardHeaders  *bool
 	SSLRedirect     *bool
 	LogRequestHdrs  []string
@@ -222,9 +218,9 @@ func (c *Config) ProxyHostDir() string {
 	return path.Join(c.RunDirectory, "proxy")
 }
 
-// ProxyImage is the proxy image of this gamal release. It is never pushed: every host builds
-// it from the gamal binary that deploys there, so proxy and gamal cannot drift apart.
-func ProxyImage() string { return ProxyContainerName + ":" + version.Version }
+// ProxyImage is the proxy image for the proxy code in this binary. It is never pushed: every
+// host builds it from the gamal binary that deploys there.
+func ProxyImage() string { return ProxyContainerName + ":" + version.ProxyRevision }
 
 // ProxyDataDir holds the proxy's state file and certificates on the host.
 func (c *Config) ProxyDataDir() string {
@@ -378,11 +374,6 @@ func (r Role) SecretsFile(c *Config) string {
 }
 
 func (r Role) RunningProxy() bool { return r.Proxy != nil }
-
-func (c *Config) RegistryIsLoopbackNamed() bool {
-	s := c.Registry.Server
-	return strings.HasPrefix(s, "localhost:") || s == "localhost"
-}
 
 func (c *Config) DockerDriver() bool {
 	return c.Builder.Driver == "docker" || c.Builder.Driver == ""

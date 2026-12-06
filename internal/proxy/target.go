@@ -172,10 +172,30 @@ func (t *target) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	case isChunkedEncodingError(err):
 		slog.Info("Malformed request", "target", t.addr, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusBadRequest, "")
+	case isDialError(err) && markUnreached(r):
+		// Nothing was sent; the server decides whether to try the service's target again.
 	default:
 		slog.Error("Error while proxying", "target", t.addr, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusBadGateway, "")
 	}
+}
+
+// attempt records that a request never reached its target, which makes it safe to send again.
+type attempt struct{ unreached bool }
+
+type attemptKey struct{}
+
+func markUnreached(r *http.Request) bool {
+	a, ok := r.Context().Value(attemptKey{}).(*attempt)
+	if ok {
+		a.unreached = true
+	}
+	return ok
+}
+
+func isDialError(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // waitHealthy polls the health check path until it answers 2xx.

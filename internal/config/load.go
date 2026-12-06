@@ -181,12 +181,6 @@ func (c *Config) Validate() error {
 	if !isValidServiceName(c.Service) {
 		return fmt.Errorf("service name can only include alphanumeric characters, hyphens, and underscores")
 	}
-	if c.Image == "" {
-		return fmt.Errorf("missing required configuration for image")
-	}
-	if c.Registry.Server == "" && c.Registry.Username == "" {
-		return fmt.Errorf("missing required configuration for registry")
-	}
 	if c.RequireDestination && c.Destination == "" {
 		return fmt.Errorf("you must specify a destination")
 	}
@@ -209,9 +203,6 @@ func (c *Config) Validate() error {
 	if c.RetainContainers < 1 {
 		return fmt.Errorf("must retain at least 1 container")
 	}
-	if c.Builder.Remote != "" {
-		return fmt.Errorf("remote builders are not supported; build natively on the deploy host")
-	}
 	if c.DockerDriver() && len(c.Builder.Arches) > 1 {
 		return fmt.Errorf("the docker driver does not support multiple arches")
 	}
@@ -219,14 +210,11 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("the docker driver does not support caching")
 	}
 	for _, r := range c.Roles {
-		if r.Proxy != nil && r.Proxy.CustomSSL {
-			return fmt.Errorf("custom TLS certificates are not supported for role %s", r.Name)
-		}
 		if r.Proxy != nil && r.Proxy.SSL && len(r.Proxy.Hosts) == 0 {
 			return fmt.Errorf("ssl requires host or hosts")
 		}
-		if r.Proxy != nil && r.Proxy.SSL && !r.Proxy.CustomSSL && len(r.Hosts) > 1 {
-			return fmt.Errorf("SSL is only supported on a single server unless you provide custom certificates, found %d servers for role %s", len(r.Hosts), r.Name)
+		if r.Proxy != nil && r.Proxy.SSL && len(r.Hosts) > 1 {
+			return fmt.Errorf("SSL is only supported on a single server, found %d servers for role %s", len(r.Hosts), r.Name)
 		}
 	}
 	return nil

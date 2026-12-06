@@ -297,7 +297,7 @@ func TestPullSkipPushUsesExistingLocalImage(t *testing.T) {
 	}
 }
 
-func TestPullSkipPushDoesNotPullLoopbackRegistryWhenMissing(t *testing.T) {
+func TestPullNeverPullsForLocalHosts(t *testing.T) {
 	exec := &recordingExecutor{captureFunc: func(cmd remote.Command) (string, error) {
 		return "", errors.New("No such object")
 	}}
@@ -314,11 +314,11 @@ func TestPullSkipPushDoesNotPullLoopbackRegistryWhenMissing(t *testing.T) {
 		Opt:  Options{SkipPush: true, Out: io.Discard, Err: io.Discard},
 	}
 	if err := e.Pull(context.Background()); err == nil {
-		t.Fatal("expected error for missing local image with loopback registry")
+		t.Fatal("expected error for missing local image")
 	}
 	for _, cmd := range exec.commands {
 		if len(cmd.Argv) >= 2 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "pull" {
-			t.Fatalf("unexpected docker pull from loopback registry: %v", cmd.Argv)
+			t.Fatalf("unexpected docker pull for a local host: %v", cmd.Argv)
 		}
 	}
 }

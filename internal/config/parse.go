@@ -9,6 +9,9 @@ import (
 )
 
 func parse(raw map[string]any) (*Config, error) {
+	if err := checkKeys(raw); err != nil {
+		return nil, err
+	}
 	c := &Config{
 		RetainContainers: DefaultRetain,
 		DeployTimeout:    DefaultDeployTO,
@@ -75,7 +78,7 @@ func parse(raw map[string]any) (*Config, error) {
 	parseEnv(&c.Env, raw["env"])
 	parseLogging(&c.Logging, raw["logging"])
 
-	if c.Image == "" && c.RegistryIsLoopbackNamed() {
+	if c.Image == "" {
 		c.Image = c.Service
 	}
 
@@ -143,7 +146,6 @@ func parseBuilder(c *Config, v any) {
 	c.Builder.Args = asStringMap(m["args"])
 	c.Builder.Secrets = asStringSlice(m["secrets"])
 	c.Builder.SSH = Stringify(m["ssh"])
-	c.Builder.Remote = Stringify(m["remote"])
 	if v, ok := m["provenance"]; ok {
 		c.Builder.Provenance = new(Stringify(v))
 	}
@@ -209,12 +211,12 @@ func parseProxy(dst *Proxy, v any, primary bool) error {
 	}
 	dst.Enabled = true
 	dst.AppPort = intVal(m["app_port"], DefaultHTTPPort)
-	switch ssl := m["ssl"].(type) {
-	case bool:
+	if _, ok := m["ssl"]; ok {
+		ssl, isBool := m["ssl"].(bool)
+		if !isBool {
+			return fmt.Errorf("proxy/ssl: should be true or false")
+		}
 		dst.SSL = ssl
-	case map[string]any:
-		dst.SSL = true
-		dst.CustomSSL = Stringify(ssl["certificate_pem"]) != "" && Stringify(ssl["private_key_pem"]) != ""
 	}
 	if _, ok := m["host"]; ok && m["hosts"] != nil {
 		return fmt.Errorf("proxy: specify host or hosts, not both")
@@ -246,15 +248,6 @@ func parseProxy(dst *Proxy, v any, primary bool) error {
 		dst.MaxRequestBody = Stringify(buf["max_request_body"])
 		dst.MaxResponseBody = Stringify(buf["max_response_body"])
 	}
-	if p := Stringify(m["path_prefix"]); p != "" {
-		dst.PathPrefixes = splitComma(p)
-	}
-	if ps := asStringSlice(m["path_prefixes"]); len(ps) > 0 {
-		dst.PathPrefixes = ps
-	}
-	if _, ok := m["strip_path_prefix"]; ok {
-		dst.StripPathPrefix = new(boolVal(m["strip_path_prefix"], false))
-	}
 	if _, ok := m["forward_headers"]; ok {
 		dst.ForwardHeaders = new(boolVal(m["forward_headers"], false))
 	}
@@ -277,7 +270,7 @@ func parseEnv(dst *Env, v any) {
 	if !ok {
 		return
 	}
-	if _, hasSecret := m["secret"]; hasSecret || m["clear"] != nil || m["tags"] != nil {
+	if _, hasSecret := m["secret"]; hasSecret || m["clear"] != nil {
 		if cl, ok := asMap(m["clear"]); ok {
 			dst.Clear = asStringMap(cl)
 		}

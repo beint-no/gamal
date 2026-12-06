@@ -243,9 +243,6 @@ func (f *flags) cmdRegistry() *command {
 			{use: "logout", short: "Log out locally and remotely", flags: regFlags(), run: f.run(func(ctx context.Context, e *engine.Engine) error {
 				return e.RegistryLogout(ctx, skipLocal, skipRemote)
 			})},
-			{use: "setup", short: "Setup local registry or log in", flags: regFlags(), run: f.run(func(ctx context.Context, e *engine.Engine) error {
-				return e.RegistrySetup(ctx, skipLocal, skipRemote)
-			})},
 		},
 	}
 }
@@ -341,11 +338,6 @@ proxy:
   app_port: 8080
   healthcheck:
     path: /up
-
-registry:
-  server: 127.0.0.1:5000
-  username: local
-  password: local
 
 builder:
   arch: amd64

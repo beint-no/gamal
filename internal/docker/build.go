@@ -97,10 +97,7 @@ func sbomArgs(cfg *config.Config) []string {
 }
 
 func builderName(cfg *config.Config) string {
-	if cfg.RegistryIsLoopbackNamed() {
-		return "gamal-local-registry-" + cfg.Builder.Driver
-	}
-	return "gamal-local-" + cfg.Builder.Driver
+	return "gamal-" + cfg.Builder.Driver
 }
 
 func cacheSpec(cfg *config.Config) (from, to string) {

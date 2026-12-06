@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/beint-no/gamal/internal/docker"
@@ -25,15 +24,12 @@ func (e *Engine) Push(ctx context.Context) error {
 		return err
 	}
 	if e.useRegistry() {
-		if e.Cfg.RegistryIsLoopbackNamed() {
-			if err := e.Exec.Run(ctx, "", remote.Command{Argv: docker.SetupLocalRegistry(e.localRegistryPort()), Dir: e.Cfg.Root}); err != nil {
-				return fmt.Errorf("setup local registry: %w", err)
-			}
-		} else if err := e.loginLocal(ctx); err != nil {
+		if e.Cfg.Registry.Server == "" {
+			return fmt.Errorf("deploying to another host needs a registry in config/deploy.yml")
+		}
+		if err := e.loginLocal(ctx); err != nil {
 			return err
 		}
-	} else {
-		e.Info("all hosts are local, skipping registry login")
 	}
 	if err := e.hook(ctx, "pre-build", nil); err != nil {
 		return err
@@ -69,15 +65,13 @@ func (e *Engine) Push(ctx context.Context) error {
 				return fmt.Errorf("push %s: %w", image, err)
 			}
 		}
-	} else if e.Cfg.DockerDriver() {
-		e.Info("all hosts are local, skipping registry push")
 	}
 	e.builtLocally = true
 	return nil
 }
 
 func (e *Engine) Pull(ctx context.Context) error {
-	if !e.Cfg.RegistryIsLoopbackNamed() && !e.allHostsLocal() {
+	if e.useRegistry() {
 		if err := e.loginRemote(ctx); err != nil {
 			return err
 		}
@@ -96,7 +90,7 @@ func (e *Engine) Pull(ctx context.Context) error {
 				if err := e.validateImage(ctx, host); err == nil {
 					e.Info("image already on this host, skipping pull")
 					return nil
-				} else if !e.useRegistry() && isLoopbackRegistry(e.Cfg.Registry.Server) {
+				} else if !e.useRegistry() {
 					return err
 				}
 			}
@@ -107,15 +101,6 @@ func (e *Engine) Pull(ctx context.Context) error {
 		}
 		return e.validateImage(ctx, host)
 	})
-}
-
-func isLoopbackRegistry(server string) bool {
-	return server == "localhost" ||
-		strings.HasPrefix(server, "localhost:") ||
-		server == "127.0.0.1" ||
-		strings.HasPrefix(server, "127.0.0.1:") ||
-		server == "[::1]" ||
-		strings.HasPrefix(server, "[::1]:")
 }
 
 func (e *Engine) validateImage(ctx context.Context, host string) error {
@@ -141,9 +126,8 @@ func (e *Engine) allHostsLocal() bool {
 	return len(e.Cfg.Hosts()) > 0
 }
 
-// useRegistry is false when every target is this machine. The image is already
-// in the local engine from `docker build`; pushing to 127.0.0.1:5000 only
-// creates copies we prune later.
+// useRegistry is false when every target is this machine: `docker build`
+// already put the image in its engine.
 func (e *Engine) useRegistry() bool {
 	return !e.allHostsLocal()
 }
@@ -196,19 +180,7 @@ func (e *Engine) ensureDockerLocal(ctx context.Context) error {
 	return nil
 }
 
-func (e *Engine) localRegistryPort() int {
-	if i := strings.LastIndex(e.Cfg.Registry.Server, ":"); i >= 0 {
-		if port, err := strconv.Atoi(e.Cfg.Registry.Server[i+1:]); err == nil && port > 0 {
-			return port
-		}
-	}
-	return 80
-}
-
 func (e *Engine) RegistryLogin(ctx context.Context, skipLocal, skipRemote bool) error {
-	if e.Cfg.RegistryIsLoopbackNamed() {
-		return fmt.Errorf("cannot use login with a local registry; use gamal registry setup")
-	}
 	if !skipLocal {
 		if err := e.loginLocal(ctx); err != nil {
 			return err
@@ -230,11 +202,4 @@ func (e *Engine) RegistryLogout(ctx context.Context, skipLocal, skipRemote bool)
 		})
 	}
 	return nil
-}
-
-func (e *Engine) RegistrySetup(ctx context.Context, skipLocal, skipRemote bool) error {
-	if e.Cfg.RegistryIsLoopbackNamed() {
-		return e.Exec.Run(ctx, "", remote.Command{Argv: docker.SetupLocalRegistry(e.localRegistryPort())})
-	}
-	return e.RegistryLogin(ctx, skipLocal, skipRemote)
 }
