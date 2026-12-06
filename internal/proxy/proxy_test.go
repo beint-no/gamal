@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -69,8 +70,7 @@ func newHarness(t *testing.T, dir string) *harness {
 	logs := &syncBuffer{}
 	server := NewServer(Config{
 		Bind:               "127.0.0.1",
-		ConfigDir:          dir,
-		SocketPath:         filepath.Join(dir, "proxy.sock"),
+		DataDir:            dir,
 		ReadHeaderTimeout:  10 * time.Second,
 		IdleTimeout:        time.Minute,
 		RequestBodyTimeout: time.Minute,
@@ -138,7 +138,7 @@ func named(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, name) }
 }
 
-func TestForwardsRequestAndWritesKamalProxyLogLine(t *testing.T) {
+func TestForwardsRequestAndWritesLogLine(t *testing.T) {
 	var got *http.Request
 	addr := backend(t, func(w http.ResponseWriter, r *http.Request) {
 		got = r.Clone(context.Background())
@@ -185,7 +185,7 @@ func TestForwardsRequestAndWritesKamalProxyLogLine(t *testing.T) {
 			t.Fatalf("invalid log line %s: %v", line, err)
 		}
 	}
-	want := "time level msg host port path request_id status service target rollout duration method " +
+	want := "time level msg host port path request_id status service target duration method " +
 		"req_content_length req_content_type resp_content_length resp_content_type client_addr client_port " +
 		"remote_addr user_agent proto scheme query req_cache_control"
 	if strings.Join(keys, " ") != want {
@@ -467,28 +467,43 @@ func TestStopResumeAndStateSurviveRestart(t *testing.T) {
 	}
 }
 
-// A state file as kamal-proxy v0.10.3 writes it.
-const kamalProxyState = `[{"name":"shop-web","options":{"hosts":["shop.test"],"path_prefixes":["/"],"tls_enabled":true,"tls_certificate_path":"","tls_private_key_path":"","tls_on_demand_url":"","tls_redirect":true,"canonical_host":"","acme_directory":"","acme_cache_path":"/home/kamal-proxy/.config/kamal-proxy/certs","error_page_path":"","strip_prefix":true,"writer_affinity_timeout":1000000000,"read_targets_accept_websockets":false,"exclude_metrics_paths":null,"client_ip_header":""},"target_options":{"health_check_config":{"path":"/actuator/health","port":0,"interval":1000000000,"timeout":5000000000,"host":""},"response_timeout":600000000000,"buffer_requests":true,"buffer_responses":false,"max_memory_buffer_size":1048576,"max_request_body_size":0,"max_response_body_size":0,"log_request_headers":["Cache-Control","Last-Modified"],"log_response_headers":null,"forward_headers":false,"scope_cookie_paths":false},"active_targets":["0e5943db3aca:8080"],"active_readers":[],"rollout_targets":null,"rollout_readers":null,"pause_controller":{"state":0,"stop_message":"","fail_after":0},"rollout_controller":null},
-{"name":"split","options":{"hosts":["split.test"],"path_prefixes":["/api"]},"target_options":{},"active_targets":["a:80"],"pause_controller":{"state":0}}]`
-
-func TestRestoresKamalProxyState(t *testing.T) {
-	dir, _ := os.MkdirTemp("/tmp", "gamal-proxy-test")
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	os.WriteFile(filepath.Join(dir, "kamal-proxy.state"), []byte(kamalProxyState), 0o644)
-	h := newHarness(t, dir)
-
-	list := h.server.router.List()
-	shop, ok := list["shop-web"]
-	if !ok || len(list) != 1 {
-		t.Fatalf("restored %v; the path-prefix service must be skipped", list)
+func TestDayLogWritesOneFilePerDayAndExpiresOldOnes(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"2029-12-01.jsonl", "2030-01-05.jsonl", "notes.txt"} {
+		os.WriteFile(filepath.Join(dir, name), []byte("old\n"), 0o640)
 	}
-	if !shop.TLS || shop.Targets[0] != "0e5943db3aca:8080" || shop.Hosts[0] != "shop.test" || shop.State != "running" {
-		t.Errorf("restored %+v", shop)
+	now := time.Date(2030, 1, 10, 23, 59, 59, 0, time.UTC)
+	log, err := openDayLog(dir, 14)
+	if err != nil {
+		t.Fatal(err)
 	}
-	opts := h.server.router.services["shop-web"].target.Load().opts
-	if opts.ResponseTimeout != 10*time.Minute || !opts.BufferRequests || opts.BufferResponses || opts.ForwardHeaders ||
-		opts.HealthCheckPath != "/actuator/health" || strings.Join(opts.LogRequestHeaders, ",") != "Cache-Control,Last-Modified" {
-		t.Errorf("restored target options %+v", opts)
+	log.mu.Lock()
+	log.now = func() time.Time { return now }
+	log.mu.Unlock()
+	io.WriteString(log, "late\n")
+	now = now.Add(2 * time.Second)
+	io.WriteString(log, "early\n")
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string]string{}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		data, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
+		files[entry.Name()] = string(data)
+	}
+	delete(files, time.Now().UTC().Format("2006-01-02")+".jsonl") // opened before the clock was set
+	want := map[string]string{"2030-01-05.jsonl": "old\n", "notes.txt": "old\n", "2030-01-10.jsonl": "late\n", "2030-01-11.jsonl": "early\n"}
+	if !maps.Equal(files, want) {
+		t.Errorf("log files %q, want %q", files, want)
+	}
+
+	// A log opened again appends to the day's file.
+	again, _ := openDayLog(dir, 0)
+	again.Close()
+	if _, err := os.Stat(filepath.Join(dir, "2030-01-11.jsonl")); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -501,10 +516,10 @@ func TestParsesTheDeployCommandGamalSends(t *testing.T) {
 		BufferRequests: true, BufferResponses: false, LogRequestHdrs: []string{"Cache-Control", "Last-Modified"},
 	}}
 	argv := docker.ProxyDeploy(cfg, role, "0e5943db3aca")
-	if strings.Join(argv[:5], " ") != "docker exec kamal-proxy kamal-proxy deploy" {
+	if strings.Join(argv[:6], " ") != "docker exec gamal-proxy gamal proxyd deploy" {
 		t.Fatalf("unexpected command %v", argv)
 	}
-	a, err := parseDeploy(argv[5:], io.Discard)
+	a, err := parseDeploy(argv[6:], io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,9 +546,9 @@ func TestParsesTheDeployCommandGamalSends(t *testing.T) {
 func TestServesHTTPSWithACachedCertificate(t *testing.T) {
 	dir, _ := os.MkdirTemp("/tmp", "gamal-proxy-test")
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	cacheDir := Config{ConfigDir: dir}.certCachePath()
-	// kamal-proxy keeps Let's Encrypt certificates here; an existing volume must keep working.
-	if filepath.Base(cacheDir) != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+	cacheDir := Config{DataDir: dir}.certsPath()
+	// Bud's mail listeners read their certificate from this path.
+	if cacheDir != filepath.Join(dir, "certs") {
 		t.Fatalf("certificate cache moved to %s", cacheDir)
 	}
 	writeCertificate(t, cacheDir, "tls.test")

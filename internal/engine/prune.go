@@ -161,8 +161,7 @@ func (e *Engine) Remove(ctx context.Context) error {
 		return e.eachHost(ctx, hosts, func(ctx context.Context, host string) error {
 			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.StopProxy(), IgnoreError: true})
 			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.RemoveProxy(), IgnoreError: true})
-			_ = e.run(ctx, host, []string{"docker", "container", "prune", "--force", "--filter", "label=org.opencontainers.image.title=kamal-proxy"})
-			_ = e.run(ctx, host, []string{"docker", "image", "prune", "--all", "--force", "--filter", "label=org.opencontainers.image.title=kamal-proxy"})
+			_ = e.run(ctx, host, []string{"docker", "image", "prune", "--all", "--force", "--filter", "label=org.opencontainers.image.title=gamal-proxy"})
 			return nil
 		})
 	})
@@ -185,7 +184,7 @@ func (e *Engine) proxyRemovalHosts(ctx context.Context) ([]string, error) {
 			return nil, fmt.Errorf("count apps on %s: %w", host, err)
 		}
 		if count > 0 {
-			e.Info("other applications remain on %s; keeping kamal-proxy", host)
+			e.Info("other applications remain on %s; keeping gamal-proxy", host)
 			continue
 		}
 		removable = append(removable, host)

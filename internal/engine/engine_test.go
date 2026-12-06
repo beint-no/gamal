@@ -356,12 +356,12 @@ func TestStartNewCapturesContainerIDFromDockerRun(t *testing.T) {
 		if len(cmd.Argv) >= 3 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "container" && cmd.Argv[2] == "ls" {
 			t.Fatalf("unexpected container ID lookup after docker run: %v", cmd.Argv)
 		}
-		if len(cmd.Argv) >= 4 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "exec" && cmd.Argv[3] == "kamal-proxy" {
+		if len(cmd.Argv) >= 4 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "exec" && cmd.Argv[3] == "gamal" {
 			foundProxyDeploy = strings.Contains(strings.Join(cmd.Argv, " "), "--target=abcdef012345:8080")
 		}
 	}
 	if !foundProxyDeploy {
-		t.Fatalf("expected kamal-proxy deploy targeting short container ID, commands: %v", exec.commands)
+		t.Fatalf("expected proxy deploy targeting short container ID, commands: %v", exec.commands)
 	}
 }
 
@@ -496,17 +496,3 @@ func (e *recordingExecutor) Stream(context.Context, string, remote.Command, io.W
 func (e *recordingExecutor) Interactive(context.Context, string, remote.Command) error { return nil }
 func (e *recordingExecutor) IsLocal(string) bool                                       { return true }
 func (e *recordingExecutor) Close() error                                              { return nil }
-
-func TestGamalProxyImageIsExemptFromKamalProxyVersions(t *testing.T) {
-	for image, want := range map[string]bool{
-		"gamal-proxy:0.2.0":                true,
-		"127.0.0.1:5000/gamal-proxy:0.2.0": true,
-		"gamal-proxy":                      true,
-		"basecamp/kamal-proxy:v0.10.3":     false,
-		"registry:5000/kamal-proxy":        false,
-	} {
-		if got := isGamalProxyImage(image); got != want {
-			t.Errorf("isGamalProxyImage(%q) = %v, want %v", image, got, want)
-		}
-	}
-}

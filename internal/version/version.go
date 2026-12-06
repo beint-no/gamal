@@ -4,7 +4,7 @@ import "runtime"
 
 // Version is the gamal release. Override at link time with
 // -ldflags "-X github.com/beint-no/gamal/internal/version.Version=…".
-var Version = "0.2.0"
+var Version = "0.3.0"
 
 // Protocol is the Kamal configuration/runtime protocol we implement.
 // Config minimum_version is checked against this, not the gamal release.

@@ -1,8 +1,8 @@
-// Package proxy is gamal-proxy: the subset of kamal-proxy that gamal deployments use.
+// Package proxy is gamal-proxy, the reverse proxy in front of the apps gamal deploys. It runs
+// from the gamal binary as `gamal proxyd`.
 //
-// It keeps kamal-proxy's contract (command line, state file, certificate cache and access log
-// format), so it replaces the kamal-proxy container in place and either one can take over from
-// the other. Each service has one target; see history-and-comparison.md for what is left out.
+// Each service has one target and is served on its hosts, with Let's Encrypt certificates. A
+// deploy routes to a new target once it is healthy and lets the old one finish its requests.
 package proxy
 
 import (
@@ -84,9 +84,7 @@ func (t *routeTable) lookup(hostport string) *service {
 }
 
 type Router struct {
-	statePath     string
-	acmeCachePath string
-	acmeDirectory string
+	statePath string
 	// certificateWanted is called with the TLS hosts of a deployed or restored service.
 	certificateWanted func(hosts []string)
 
@@ -95,13 +93,8 @@ type Router struct {
 	table    atomic.Pointer[routeTable]
 }
 
-func NewRouter(statePath, acmeCachePath, acmeDirectory string) *Router {
-	r := &Router{
-		statePath:     statePath,
-		acmeCachePath: acmeCachePath,
-		acmeDirectory: acmeDirectory,
-		services:      map[string]*service{},
-	}
+func NewRouter(statePath string) *Router {
+	r := &Router{statePath: statePath, services: map[string]*service{}}
 	r.table.Store(&routeTable{hosts: map[string]*service{}})
 	return r
 }
@@ -221,13 +214,12 @@ func (r *Router) Resume(name string) error {
 	return nil
 }
 
-// ServiceDescription is one row of `list`; the JSON shape matches kamal-proxy's.
+// ServiceDescription is one row of `list`.
 type ServiceDescription struct {
-	Hosts        []string `json:"hosts"`
-	PathPrefixes []string `json:"path_prefixes"`
-	TLS          bool     `json:"tls"`
-	Targets      []string `json:"targets"`
-	State        string   `json:"state"`
+	Hosts  []string `json:"hosts"`
+	TLS    bool     `json:"tls"`
+	Target string   `json:"target"`
+	State  string   `json:"state"`
 }
 
 func (r *Router) List() map[string]ServiceDescription {
@@ -247,13 +239,7 @@ func (r *Router) List() map[string]ServiceDescription {
 		if svc.stopped.Load() != nil {
 			state = "stopped"
 		}
-		out[name] = ServiceDescription{
-			Hosts:        hosts,
-			PathPrefixes: []string{"/"},
-			TLS:          svc.cfg.Load().TLS,
-			Targets:      []string{t.addr},
-			State:        state,
-		}
+		out[name] = ServiceDescription{Hosts: hosts, TLS: svc.cfg.Load().TLS, Target: t.addr, State: state}
 	}
 	return out
 }

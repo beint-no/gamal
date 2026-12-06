@@ -11,9 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -22,23 +20,21 @@ import (
 	"github.com/beint-no/gamal/internal/version"
 )
 
-const usage = `gamal-proxy routes HTTP traffic to app containers for zero-downtime deploys.
-It accepts the kamal-proxy commands and flags that gamal uses.
+const usage = `gamal proxyd is gamal-proxy, the reverse proxy in front of the apps gamal deploys.
+gamal runs it in the gamal-proxy container and sends it these commands.
 
 Usage:
-  kamal-proxy run                      Run the server
-  kamal-proxy deploy <service> ...     Route a service to a new target once it is healthy
-  kamal-proxy remove <service>         Remove a service
-  kamal-proxy stop <service> ...       Answer 503 for a service
-  kamal-proxy resume <service>         Resume a stopped service
-  kamal-proxy list [--json]            List services
-  kamal-proxy version                  Print the version
-  kamal-proxy image [--tag name:tag]   Build the Docker image from this binary
+  gamal proxyd run                      Run the server
+  gamal proxyd deploy <service> ...     Route a service to a new target once it is healthy
+  gamal proxyd remove <service>         Remove a service
+  gamal proxyd stop <service> ...       Answer 503 for a service
+  gamal proxyd resume <service>         Resume a stopped service
+  gamal proxyd list [--json]            List services
 
 Run a command with --help for its flags.
 `
 
-// Main runs the command line and returns the process exit code.
+// Main runs the proxy command line and returns the process exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
@@ -50,22 +46,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		err = runCommand(rest, stdout, stderr)
 	case "deploy":
 		err = deployCommand(rest, stderr)
-	case "remove", "rm":
+	case "remove":
 		err = serviceCommand("remove", rest, stderr)
 	case "resume":
 		err = serviceCommand("resume", rest, stderr)
 	case "stop":
 		err = serviceCommand("stop", rest, stderr)
-	case "list", "ls":
+	case "list":
 		err = listCommand(rest, stdout, stderr)
-	case "image":
-		err = imageCommand(rest, stdout, stderr)
-	case "version":
-		fmt.Fprintln(stdout, "gamal-proxy "+version.Version)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 	default:
-		err = fmt.Errorf("unknown command %q: gamal-proxy supports run, deploy, remove, stop, resume, list and version", command)
+		err = fmt.Errorf("unknown command %q: gamal proxyd has run, deploy, remove, stop, resume and list", command)
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		return 0
@@ -78,30 +70,44 @@ func Main(args []string, stdout, stderr io.Writer) int {
 }
 
 func runCommand(args []string, stdout, stderr io.Writer) error {
-	cfg := Config{LogOutput: stdout}
+	var cfg Config
 	fs := newFlagSet("run", stderr)
-	debug := fs.Bool("debug", envBool("DEBUG", false), "Include debugging logs")
+	debug := fs.Bool("debug", false, "Include debugging logs")
 	fs.StringVar(&cfg.Bind, "bind", "", "Address to listen on (default all)")
-	fs.IntVar(&cfg.HTTPPort, "http-port", envInt("HTTP_PORT", 80), "Port to serve HTTP traffic on")
-	fs.IntVar(&cfg.HTTPSPort, "https-port", envInt("HTTPS_PORT", 443), "Port to serve HTTPS traffic on")
-	fs.StringVar(&cfg.ConfigDir, "config-dir", defaultConfigDir(), "Directory for the state file and certificates")
+	fs.IntVar(&cfg.HTTPPort, "http-port", 80, "Port to serve HTTP traffic on")
+	fs.IntVar(&cfg.HTTPSPort, "https-port", 443, "Port to serve HTTPS traffic on")
+	fs.StringVar(&cfg.DataDir, "data-dir", dataDir(), "Directory for the state file, certificates and control socket")
+	logDir := fs.String("log-dir", "", "Directory for one log file per day (default: log to standard output)")
+	logRetention := fs.Int("log-retention", 14, "Days to keep log files")
 	fs.StringVar(&cfg.ACMEDirectory, "acme-directory", "", "ACME directory URL (default Let's Encrypt)")
-	fs.DurationVar(&cfg.ReadHeaderTimeout, "read-header-timeout", envDuration("READ_HEADER_TIMEOUT", 10*time.Second), "Maximum time for a client to send request headers or complete a TLS handshake")
-	fs.DurationVar(&cfg.IdleTimeout, "idle-timeout", envDuration("IDLE_TIMEOUT", 60*time.Second), "Maximum time to keep an idle connection open")
-	fs.DurationVar(&cfg.RequestBodyTimeout, "request-body-timeout", envDuration("REQUEST_BODY_TIMEOUT", 60*time.Second), "Maximum time to wait for more of a request body")
+	fs.DurationVar(&cfg.ReadHeaderTimeout, "read-header-timeout", 10*time.Second, "Maximum time for a client to send request headers or complete a TLS handshake")
+	fs.DurationVar(&cfg.IdleTimeout, "idle-timeout", 60*time.Second, "Maximum time to keep an idle connection open")
+	fs.DurationVar(&cfg.RequestBodyTimeout, "request-body-timeout", 60*time.Second, "Maximum time to wait for more of a request body")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
-	cfg.SocketPath = socketPath()
 
+	// With a log directory, requests go to the day's file only, and everything else (starts,
+	// deploys, errors: a few lines a day) goes there and to standard output.
+	events := stdout
+	cfg.LogOutput = stdout
+	if *logDir != "" {
+		files, err := openDayLog(*logDir, *logRetention)
+		if err != nil {
+			return err
+		}
+		defer files.Close()
+		cfg.LogOutput = files
+		events = io.MultiWriter(stdout, files)
+	}
 	level := slog.LevelInfo
 	if *debug {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: level})))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(events, &slog.HandlerOptions{Level: level})))
 	slog.Info("Starting gamal-proxy", "version", version.Version)
 
 	server := NewServer(cfg)
@@ -120,14 +126,14 @@ func deployCommand(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_, err = call(socketPath(), "deploy", a)
+	_, err = call(controlSocket(dataDir()), "deploy", a)
 	return err
 }
 
-// parseDeploy reads the flags of `kamal-proxy deploy`, as gamal and Kamal pass them.
+// parseDeploy reads the flags of `gamal proxyd deploy`, as gamal passes them.
 func parseDeploy(args []string, stderr io.Writer) (DeployArgs, error) {
 	var a DeployArgs
-	var hosts, pathPrefixes stringList
+	var hosts stringList
 	o := &a.TargetOptions
 	fs := newFlagSet("deploy", stderr)
 	fs.StringVar(&a.Target, "target", "", "Target host to deploy, as host:port")
@@ -148,9 +154,6 @@ func parseDeploy(args []string, stderr io.Writer) (DeployArgs, error) {
 	fs.BoolVar(&o.ForwardHeaders, "forward-headers", false, "Forward X-Forwarded headers from the client (default true without TLS)")
 	fs.Var((*stringList)(&o.LogRequestHeaders), "log-request-header", "Additional request header to log; repeat for more")
 	fs.Var((*stringList)(&o.LogResponseHeaders), "log-response-header", "Additional response header to log; repeat for more")
-	// Accepted only with the values that mean "the whole host".
-	fs.Var(&pathPrefixes, "path-prefix", "Only / is supported")
-	fs.Bool("strip-path-prefix", true, "Has no effect: only the / prefix is supported")
 
 	service, err := parseService(fs, args)
 	if err != nil {
@@ -163,8 +166,6 @@ func parseDeploy(args []string, stderr io.Writer) (DeployArgs, error) {
 		return a, errors.New("--target is required")
 	case strings.Contains(a.Target, ","):
 		return a, errors.New("gamal-proxy supports one target per service")
-	case slices.ContainsFunc(pathPrefixes, func(p string) bool { return strings.Trim(p, "/") != "" }):
-		return a, errors.New("gamal-proxy does not support path prefixes")
 	case set["max-request-body"] && !o.BufferRequests:
 		return a, errors.New("max-request-body can only be set when request buffering is enabled")
 	case set["max-response-body"] && !o.BufferResponses:
@@ -190,7 +191,7 @@ func serviceCommand(command string, args []string, stderr io.Writer) error {
 		return err
 	}
 	a.Service = service
-	_, err = call(socketPath(), command, a)
+	_, err = call(controlSocket(dataDir()), command, a)
 	return err
 }
 
@@ -200,7 +201,7 @@ func listCommand(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	out, err := call(socketPath(), "list", struct{}{})
+	out, err := call(controlSocket(dataDir()), "list", struct{}{})
 	if err != nil {
 		return err
 	}
@@ -216,7 +217,7 @@ func listCommand(args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 	table := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "Service\tHost\tPath\tTarget\tState\tTLS")
+	fmt.Fprintln(table, "Service\tHost\tTarget\tState\tTLS")
 	names := make([]string, 0, len(services))
 	for name := range services {
 		names = append(names, name)
@@ -228,14 +229,13 @@ func listCommand(args []string, stdout, stderr io.Writer) error {
 		if s.TLS {
 			tls = "yes"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\n", name, strings.Join(s.Hosts, ","),
-			strings.Join(s.PathPrefixes, ","), strings.Join(s.Targets, ","), s.State, tls)
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", name, strings.Join(s.Hosts, ","), s.Target, s.State, tls)
 	}
 	return table.Flush()
 }
 
 func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
-	fs := flag.NewFlagSet("kamal-proxy "+name, flag.ContinueOnError)
+	fs := flag.NewFlagSet("gamal proxyd "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	return fs
 }
@@ -272,52 +272,7 @@ func (l *stringList) Set(value string) error {
 	return nil
 }
 
-func socketPath() string {
-	if path := os.Getenv("KAMAL_PROXY_SOCKET"); path != "" {
-		return path
-	}
-	return filepath.Join(cmp.Or(os.Getenv("XDG_RUNTIME_DIR"), os.TempDir()), "kamal-proxy.sock")
-}
-
-func defaultConfigDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".config", "kamal-proxy")
-}
-
-// Settings may come from the environment, with or without kamal-proxy's prefix.
-func env(key string) (string, bool) {
-	if v, ok := os.LookupEnv("KAMAL_PROXY_" + key); ok {
-		return v, true
-	}
-	return os.LookupEnv(key)
-}
-
-func envInt(key string, fallback int) int {
-	if v, ok := env(key); ok {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
-	}
-	return fallback
-}
-
-func envBool(key string, fallback bool) bool {
-	if v, ok := env(key); ok {
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-	}
-	return fallback
-}
-
-func envDuration(key string, fallback time.Duration) time.Duration {
-	if v, ok := env(key); ok {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-	}
-	return fallback
+// dataDir is where the server keeps its control socket, for the commands that talk to it.
+func dataDir() string {
+	return cmp.Or(os.Getenv("GAMAL_PROXY_DATA"), "/data")
 }

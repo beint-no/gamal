@@ -15,9 +15,7 @@ const (
 	DefaultHTTPPort    = 80
 	DefaultHTTPSPort   = 443
 	DefaultLogMaxSize  = "10m"
-	ProxyMinVersion    = "v0.9.2"
-	ProxyImageDefault  = "basecamp/kamal-proxy"
-	ProxyContainerName = "kamal-proxy"
+	ProxyContainerName = "gamal-proxy"
 	DockerNetwork      = "kamal"
 	DefaultRetain      = 5
 	DefaultDeployTO    = 30 * time.Second
@@ -30,9 +28,6 @@ const (
 	DefaultSecrets     = ".kamal/secrets"
 	DefaultLogReqHdrs  = "Cache-Control,Last-Modified"
 )
-
-// New proxies start on the current release; Kamal 2.12 still accepts ProxyMinVersion.
-const ProxyDefaultVersion = "v0.10.4"
 
 type Config struct {
 	Root        string
@@ -226,8 +221,18 @@ func (c *Config) ProxyHostDir() string {
 	return path.Join(c.RunDirectory, "proxy")
 }
 
-func (c *Config) ProxyAppsDir() string {
-	return path.Join(c.ProxyHostDir(), "apps-config")
+// ProxyImage is the proxy image of this gamal release. It is never pushed: every host builds
+// it from the gamal binary that deploys there, so proxy and gamal cannot drift apart.
+func ProxyImage() string { return ProxyContainerName + ":" + version.Version }
+
+// ProxyDataDir holds the proxy's state file and certificates on the host.
+func (c *Config) ProxyDataDir() string {
+	return path.Join(c.ProxyHostDir(), "data")
+}
+
+// ProxyLogsDir holds the proxy's log files on the host, beside the run directory.
+func (c *Config) ProxyLogsDir() string {
+	return path.Join(path.Dir(c.RunDirectory), "gamal-proxy-logs")
 }
 
 func (c *Config) Hosts() []string {

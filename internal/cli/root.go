@@ -51,7 +51,7 @@ func ExecuteContext(ctx context.Context, args []string) error {
 func (f *flags) rootCommand() *command {
 	return &command{
 		use:   "gamal",
-		short: "Deploy containerized apps with kamal-proxy, without the Ruby tax",
+		short: "Deploy containerized apps behind gamal-proxy, without the Ruby tax",
 		persistent: []flagDef{
 			stringFlag(&f.ConfigFile, "config-file", "c", "config/deploy.yml", "Path to config file"),
 			stringFlag(&f.Destination, "destination", "d", "", "Destination (staging -> deploy.staging.yml)"),

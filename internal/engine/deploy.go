@@ -40,7 +40,7 @@ func (e *Engine) deploy(ctx context.Context, full bool) error {
 			return err
 		}
 		if full {
-			e.Step("Ensure kamal-proxy is running...")
+			e.Step("Ensure gamal-proxy is running...")
 			if err := e.ProxyBoot(ctx); err != nil {
 				return err
 			}

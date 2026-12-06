@@ -55,9 +55,8 @@ func (r *recorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-// accessLog writes one JSON line per request, with the same keys in the same order as
-// kamal-proxy, which the log audit tooling reads. Lines are assembled in a reused buffer and
-// written with a single call.
+// accessLog writes one JSON line per request, with keys in a fixed order that the log audit
+// tooling reads. Lines are assembled in a reused buffer and written with a single call.
 type accessLog struct {
 	out       io.Writer
 	httpPort  int
@@ -77,7 +76,7 @@ func newAccessLog(out io.Writer, httpPort, httpsPort int) *accessLog {
 type requestLog struct {
 	service string
 	target  string
-	// Set once the request reaches a target, like kamal-proxy.
+	// Set once the request reaches a target.
 	requestHeaders  []string
 	responseHeaders []string
 }
@@ -120,7 +119,7 @@ func (l *accessLog) log(start time.Time, r *http.Request, rec *recorder, info *r
 	b = appendJSONString(b, info.service)
 	b = append(b, `,"target":`...)
 	b = appendJSONString(b, info.target)
-	b = append(b, `,"rollout":false,"duration":`...)
+	b = append(b, `,"duration":`...)
 	b = strconv.AppendInt(b, elapsed.Nanoseconds(), 10)
 	b = append(b, `,"method":`...)
 	b = appendJSONString(b, r.Method)

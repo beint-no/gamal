@@ -325,7 +325,7 @@ func ProxyDeploy(cfg *config.Config, role config.Role, targetID string) []string
 		p = &cfg.Proxy
 	}
 	args := []string{
-		"docker", "exec", config.ProxyContainerName, "kamal-proxy", "deploy",
+		"docker", "exec", config.ProxyContainerName, "gamal", "proxyd", "deploy",
 		role.ContainerPrefix(cfg),
 		"--target=" + targetID + ":" + strconv.Itoa(p.AppPort),
 	}
@@ -382,15 +382,15 @@ func ProxyDeploy(cfg *config.Config, role config.Role, targetID string) []string
 }
 
 func ProxyRemove(cfg *config.Config, role config.Role) []string {
-	return []string{"docker", "exec", config.ProxyContainerName, "kamal-proxy", "remove", role.ContainerPrefix(cfg)}
+	return []string{"docker", "exec", config.ProxyContainerName, "gamal", "proxyd", "remove", role.ContainerPrefix(cfg)}
 }
 
 func ProxyResume(cfg *config.Config, role config.Role) []string {
-	return []string{"docker", "exec", config.ProxyContainerName, "kamal-proxy", "resume", role.ContainerPrefix(cfg)}
+	return []string{"docker", "exec", config.ProxyContainerName, "gamal", "proxyd", "resume", role.ContainerPrefix(cfg)}
 }
 
 func ProxyStop(cfg *config.Config, role config.Role, drain string, message string) []string {
-	args := []string{"docker", "exec", config.ProxyContainerName, "kamal-proxy", "stop", role.ContainerPrefix(cfg)}
+	args := []string{"docker", "exec", config.ProxyContainerName, "gamal", "proxyd", "stop", role.ContainerPrefix(cfg)}
 	if drain != "" {
 		args = append(args, "--drain-timeout="+drain)
 	}
@@ -400,42 +400,52 @@ func ProxyStop(cfg *config.Config, role config.Role, drain string, message strin
 	return args
 }
 
-// proxyImage is a shell expression for the proxy image a host is set to run.
-func proxyImage(cfg *config.Config) string {
-	dir := cfg.ProxyHostDir()
-	return "$(cat " + path.Join(dir, "image") + " 2>/dev/null || echo " + config.ProxyImageDefault + "):$(cat " + path.Join(dir, "image_version") + " 2>/dev/null || echo " + config.ProxyDefaultVersion + ")"
+// ProxyImageID prints the ID of this release's proxy image, or nothing when the host lacks it.
+func ProxyImageID() []string {
+	return []string{"docker", "image", "ls", "--quiet", config.ProxyImage()}
 }
 
-// ProxyEnsureImage makes the proxy image available without touching the running proxy. A
-// locally built image such as gamal-proxy cannot be pulled, so its absence must stop a reboot
-// before the old container is gone.
-func ProxyEnsureImage(cfg *config.Config) string {
-	return `image="` + proxyImage(cfg) + `"; docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"`
+// ProxyBuildImage builds the proxy image from a build context on standard input.
+func ProxyBuildImage() []string {
+	return []string{"docker", "build", "--quiet", "--tag", config.ProxyImage(), "-"}
 }
 
-func ProxyRunFromFiles(cfg *config.Config) string {
+// ProxyRun starts the proxy container. It runs as the deploying user, so its state,
+// certificates and logs are plain files of that user on the host: readable without Docker and
+// kept when the container is replaced. Extra `docker run` options, such as the ports to
+// publish, come from the options file in the proxy directory.
+func ProxyRun(cfg *config.Config) string {
 	optsDefault := fmt.Sprintf("--publish %d:%d --publish %d:%d --log-opt max-size=%s",
 		config.DefaultHTTPPort, config.DefaultHTTPPort,
 		config.DefaultHTTPSPort, config.DefaultHTTPSPort,
 		config.DefaultLogMaxSize)
-	dir := cfg.ProxyHostDir()
-	apps := cfg.ProxyAppsDir()
-	return strings.Join([]string{
+	data, logs := hostPath(cfg.ProxyDataDir()), hostPath(cfg.ProxyLogsDir())
+	return "mkdir -p -m 700 " + data + " " + logs + " && " + strings.Join([]string{
 		"echo",
-		"$(cat " + path.Join(dir, "options") + " 2>/dev/null || echo " + shell.Quote(optsDefault) + ")",
-		proxyImage(cfg),
-		"$(cat " + path.Join(dir, "run_command") + " 2>/dev/null || true)",
+		"$(cat " + path.Join(cfg.ProxyHostDir(), "options") + " 2>/dev/null || echo " + shell.Quote(optsDefault) + ")",
+		config.ProxyImage(),
 		"| xargs docker run --name", config.ProxyContainerName,
 		"--network", Network,
 		"--detach",
 		"--restart", "unless-stopped",
-		"--volume", "kamal-proxy-config:/home/kamal-proxy/.config/kamal-proxy",
-		"--volume", apps + ":/home/kamal-proxy/.apps-config",
+		"--user", `"$(id -u):$(id -g)"`,
+		"--label", "service=" + config.ProxyContainerName,
+		"--volume", data + ":/data",
+		"--volume", logs + ":/var/log/gamal-proxy",
 	}, " ")
 }
 
+// hostPath is a shell word for a path on the host; relative paths start at the home directory,
+// where remote commands run.
+func hostPath(p string) string {
+	if path.IsAbs(p) {
+		return shell.Quote(p)
+	}
+	return `"$PWD"/` + shell.Quote(p)
+}
+
 func ProxyStartOrRun(cfg *config.Config) string {
-	return "docker container start " + config.ProxyContainerName + " || " + ProxyRunFromFiles(cfg)
+	return "docker container start " + config.ProxyContainerName + " || " + ProxyRun(cfg)
 }
 
 func SetupLocalRegistry(port int) []string {

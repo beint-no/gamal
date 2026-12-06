@@ -1,45 +1,33 @@
 package proxy
 
 import (
+	"archive/tar"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 
 	"github.com/beint-no/gamal/internal/version"
 )
 
-// ImageName is the local Docker image gamal recognises as gamal-proxy.
-const ImageName = "gamal-proxy"
-
-// The image is this binary on an empty base. It keeps what the kamal-proxy image promises: the
-// command is on PATH as kamal-proxy and it runs as user 1001, the owner of an existing
-// kamal-proxy-config volume.
 const dockerfile = `FROM scratch
-COPY rootfs/ /
-COPY --chown=1001:1001 writable/ /
-ENV HOME=/home/kamal-proxy PATH=/usr/local/bin
-USER 1001:1001
+COPY gamal /usr/local/bin/gamal
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+ENV PATH=/usr/local/bin GAMAL_PROXY_DATA=/data
 EXPOSE 80 443
 LABEL org.opencontainers.image.title="gamal-proxy" org.opencontainers.image.version="%s"
-CMD ["kamal-proxy", "run"]
+ENTRYPOINT ["/usr/local/bin/gamal", "proxyd"]
+CMD ["run", "--log-dir", "/var/log/gamal-proxy"]
 `
 
 var caBundles = []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"}
 
-// imageCommand builds the Docker image from the running binary, so a host needs only this file
-// and Docker to install the proxy.
-func imageCommand(args []string, stdout, stderr io.Writer) error {
-	fs := newFlagSet("image", stderr)
-	tag := fs.String("tag", ImageName+":"+version.Version, "Name and tag of the image to build")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+// WriteImageContext writes the Docker build context of the proxy image as a tar stream: this
+// binary, the certificate authorities it trusts, and a Dockerfile on an empty base.
+func WriteImageContext(w io.Writer) error {
 	if runtime.GOOS != "linux" {
-		return errors.New("the image holds this binary, so build it with the Linux binary (make proxy)")
+		return errors.New("the proxy image holds the gamal binary, so it can only be built by gamal running on Linux")
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -53,62 +41,34 @@ func imageCommand(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	if bundle == "" {
-		return errors.New("no CA certificate bundle found on this host; the proxy needs one to reach Let's Encrypt")
+		return errors.New("no CA certificate bundle found; the proxy needs one to reach Let's Encrypt")
 	}
 
-	dir, err := os.MkdirTemp("", "gamal-proxy-image")
-	if err != nil {
+	archive := tar.NewWriter(w)
+	content := fmt.Appendf(nil, dockerfile, version.Version)
+	if err := archive.WriteHeader(&tar.Header{Name: "Dockerfile", Mode: 0o644, Size: int64(len(content))}); err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-	}{
-		{"rootfs/usr/local/bin", 0o755},
-		{"rootfs/etc/ssl/certs", 0o755},
-		{"writable/tmp", 0o700},
-		{"writable/home/kamal-proxy/.config/kamal-proxy", 0o700},
-	} {
-		if err := os.MkdirAll(filepath.Join(dir, d.path), 0o755); err != nil {
-			return err
-		}
-		if err := os.Chmod(filepath.Join(dir, d.path), d.mode); err != nil {
-			return err
-		}
-	}
-	if err := copyFile(self, filepath.Join(dir, "rootfs/usr/local/bin/kamal-proxy"), 0o755); err != nil {
+	if _, err := archive.Write(content); err != nil {
 		return err
 	}
-	if err := copyFile(bundle, filepath.Join(dir, "rootfs/etc/ssl/certs/ca-certificates.crt"), 0o644); err != nil {
+	if err := addFile(archive, self, "gamal", 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), fmt.Appendf(nil, dockerfile, version.Version), 0o644); err != nil {
+	if err := addFile(archive, bundle, "ca-certificates.crt", 0o644); err != nil {
 		return err
 	}
-
-	build := exec.Command("docker", "build", "--quiet", "--tag", *tag, dir)
-	build.Stderr = stderr
-	if err := build.Run(); err != nil {
-		return fmt.Errorf("docker build: %w", err)
-	}
-	fmt.Fprintln(stdout, *tag)
-	return nil
+	return archive.Close()
 }
 
-func copyFile(from, to string, mode os.FileMode) error {
-	src, err := os.Open(from)
+func addFile(archive *tar.Writer, from, name string, mode int64) error {
+	data, err := os.ReadFile(from)
 	if err != nil {
 		return err
 	}
-	defer src.Close()
-	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-	if err != nil {
+	if err := archive.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data))}); err != nil {
 		return err
 	}
-	if _, err := io.Copy(dst, src); err != nil {
-		dst.Close()
-		return err
-	}
-	return dst.Close()
+	_, err = archive.Write(data)
+	return err
 }

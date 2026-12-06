@@ -34,7 +34,7 @@ func TestProxyFlags(t *testing.T) {
 	args := ProxyDeploy(cfg, role, "abc")
 	got := strings.Join(args, " ")
 	wants := []string{
-		"docker exec kamal-proxy kamal-proxy deploy app-web",
+		"docker exec gamal-proxy gamal proxyd deploy app-web",
 		"--target=abc:8080",
 		"--host=example.com",
 		"--host=other.example",
@@ -198,14 +198,14 @@ func commandExitCode(err error) int {
 	return -1
 }
 
-func TestProxyEnsureImageChecksBeforePulling(t *testing.T) {
+func TestProxyRunKeepsStateAndLogsOnTheHost(t *testing.T) {
 	cfg := &config.Config{RunDirectory: ".kamal"}
-	want := `image="$(cat .kamal/proxy/image 2>/dev/null || echo basecamp/kamal-proxy):$(cat .kamal/proxy/image_version 2>/dev/null || echo ` +
-		config.ProxyDefaultVersion + `)"; docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"`
-	if got := ProxyEnsureImage(cfg); got != want {
+	want := `mkdir -p -m 700 "$PWD"/.kamal/proxy/data "$PWD"/gamal-proxy-logs && ` +
+		`echo $(cat .kamal/proxy/options 2>/dev/null || echo '--publish 80:80 --publish 443:443 --log-opt max-size=10m') ` +
+		config.ProxyImage() + ` | xargs docker run --name gamal-proxy --network kamal --detach --restart unless-stopped ` +
+		`--user "$(id -u):$(id -g)" --label service=gamal-proxy ` +
+		`--volume "$PWD"/.kamal/proxy/data:/data --volume "$PWD"/gamal-proxy-logs:/var/log/gamal-proxy`
+	if got := ProxyRun(cfg); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
-	}
-	if !strings.Contains(ProxyRunFromFiles(cfg), `$(cat .kamal/proxy/image 2>/dev/null || echo basecamp/kamal-proxy):$(cat .kamal/proxy/image_version`) {
-		t.Fatalf("run command lost the image: %s", ProxyRunFromFiles(cfg))
 	}
 }

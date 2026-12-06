@@ -32,9 +32,9 @@ type Config struct {
 	Bind      string
 	HTTPPort  int
 	HTTPSPort int
-	// ConfigDir holds the state file and the certificate cache.
-	ConfigDir  string
-	SocketPath string
+	// DataDir holds the state file, the certificate cache, the control socket and bodies
+	// buffered to disk.
+	DataDir string
 	// ACMEDirectory is the certificate authority; empty means Let's Encrypt.
 	ACMEDirectory string
 
@@ -42,16 +42,22 @@ type Config struct {
 	IdleTimeout        time.Duration
 	RequestBodyTimeout time.Duration
 
+	// LogOutput receives the access log.
 	LogOutput io.Writer
 }
 
-func (c Config) statePath() string { return filepath.Join(c.ConfigDir, "kamal-proxy.state") }
-func (c Config) certsPath() string { return filepath.Join(c.ConfigDir, "certs") }
+func (c Config) statePath() string  { return filepath.Join(c.DataDir, "state.json") }
+func (c Config) socketPath() string { return controlSocket(c.DataDir) }
+func (c Config) tempPath() string   { return filepath.Join(c.DataDir, "tmp") }
 
-// certCachePath scopes the cache by certificate authority, with the layout kamal-proxy uses.
-func (c Config) certCachePath() string {
+// certsPath holds one file per host. Certificates of another authority than Let's Encrypt,
+// which only tests use, are kept apart.
+func (c Config) certsPath() string {
+	if c.ACMEDirectory == "" {
+		return filepath.Join(c.DataDir, "certs")
+	}
 	sum := sha256.Sum256([]byte(c.ACMEDirectory))
-	return filepath.Join(c.certsPath(), hex.EncodeToString(sum[:]))
+	return filepath.Join(c.DataDir, "certs-"+hex.EncodeToString(sum[:4]))
 }
 
 type Server struct {
@@ -77,9 +83,9 @@ func NewServer(cfg Config) *Server {
 	}
 	s := &Server{
 		cfg:    cfg,
-		router: NewRouter(cfg.statePath(), cfg.certsPath(), cfg.ACMEDirectory),
+		router: NewRouter(cfg.statePath()),
 		log:    newAccessLog(cfg.LogOutput, cfg.HTTPPort, cfg.HTTPSPort),
-		cache:  autocert.DirCache(cfg.certCachePath()),
+		cache:  autocert.DirCache(cfg.certsPath()),
 	}
 	s.certs = &autocert.Manager{
 		Prompt: autocert.AcceptTOS,
@@ -102,6 +108,12 @@ func NewServer(cfg Config) *Server {
 }
 
 func (s *Server) Start() error {
+	// Bodies buffered to disk are unlinked while open, so anything here is left from a crash.
+	_ = os.RemoveAll(s.cfg.tempPath())
+	if err := os.MkdirAll(s.cfg.tempPath(), 0o700); err != nil {
+		return err
+	}
+	spillDir = s.cfg.tempPath()
 	s.router.restoreState()
 
 	var err error
