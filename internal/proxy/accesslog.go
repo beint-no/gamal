@@ -1,0 +1,236 @@
+package proxy
+
+import (
+	"bufio"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// recorder notes what was sent to the client, for the access log.
+type recorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (r *recorder) WriteHeader(status int) {
+	if r.status == 0 && (status >= 200 || status == http.StatusSwitchingProtocols) {
+		r.status = status
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *recorder) Write(p []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(p)
+	r.bytes += int64(n)
+	return n, err
+}
+
+func (r *recorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (r *recorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := r.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, http.ErrNotSupported
+	}
+	conn, rw, err := h.Hijack()
+	if err == nil {
+		r.status = http.StatusSwitchingProtocols
+	}
+	return conn, rw, err
+}
+
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// accessLog writes one JSON line per request, with the same keys in the same order as
+// kamal-proxy, which the log audit tooling reads. Lines are assembled in a reused buffer and
+// written with a single call.
+type accessLog struct {
+	out       io.Writer
+	httpPort  int
+	httpsPort int
+	pool      sync.Pool
+}
+
+func newAccessLog(out io.Writer, httpPort, httpsPort int) *accessLog {
+	return &accessLog{
+		out:       out,
+		httpPort:  httpPort,
+		httpsPort: httpsPort,
+		pool:      sync.Pool{New: func() any { b := make([]byte, 0, 1024); return &b }},
+	}
+}
+
+type requestLog struct {
+	service string
+	target  string
+	// Set once the request reaches a target, like kamal-proxy.
+	requestHeaders  []string
+	responseHeaders []string
+}
+
+func (l *accessLog) log(start time.Time, r *http.Request, rec *recorder, info *requestLog) {
+	elapsed := time.Since(start)
+	port, scheme := l.httpPort, "http"
+	if r.TLS != nil {
+		port, scheme = l.httpsPort, "https"
+	}
+	clientAddr, clientPort, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		clientAddr, clientPort = r.RemoteAddr, ""
+	}
+	remoteAddr := r.Header.Get("X-Forwarded-For")
+	if remoteAddr == "" {
+		remoteAddr = clientAddr
+	}
+	status := rec.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	responseHeader := rec.Header()
+
+	bp := l.pool.Get().(*[]byte)
+	b := (*bp)[:0]
+	b = append(b, `{"time":"`...)
+	b = start.Add(elapsed).UTC().AppendFormat(b, time.RFC3339Nano)
+	b = append(b, `","level":"INFO","msg":"Request","host":`...)
+	b = appendJSONString(b, r.Host)
+	b = append(b, `,"port":`...)
+	b = strconv.AppendInt(b, int64(port), 10)
+	b = append(b, `,"path":`...)
+	b = appendJSONString(b, r.URL.Path)
+	b = append(b, `,"request_id":`...)
+	b = appendJSONString(b, r.Header.Get("X-Request-Id"))
+	b = append(b, `,"status":`...)
+	b = strconv.AppendInt(b, int64(status), 10)
+	b = append(b, `,"service":`...)
+	b = appendJSONString(b, info.service)
+	b = append(b, `,"target":`...)
+	b = appendJSONString(b, info.target)
+	b = append(b, `,"rollout":false,"duration":`...)
+	b = strconv.AppendInt(b, elapsed.Nanoseconds(), 10)
+	b = append(b, `,"method":`...)
+	b = appendJSONString(b, r.Method)
+	b = append(b, `,"req_content_length":`...)
+	b = strconv.AppendInt(b, r.ContentLength, 10)
+	b = append(b, `,"req_content_type":`...)
+	b = appendJSONString(b, r.Header.Get("Content-Type"))
+	b = append(b, `,"resp_content_length":`...)
+	b = strconv.AppendInt(b, rec.bytes, 10)
+	b = append(b, `,"resp_content_type":`...)
+	b = appendJSONString(b, responseHeader.Get("Content-Type"))
+	b = append(b, `,"client_addr":`...)
+	b = appendJSONString(b, clientAddr)
+	b = append(b, `,"client_port":`...)
+	b = appendJSONString(b, clientPort)
+	b = append(b, `,"remote_addr":`...)
+	b = appendJSONString(b, remoteAddr)
+	b = append(b, `,"user_agent":`...)
+	b = appendJSONString(b, r.Header.Get("User-Agent"))
+	b = append(b, `,"proto":`...)
+	b = appendJSONString(b, r.Proto)
+	b = append(b, `,"scheme":"`...)
+	b = append(b, scheme...)
+	b = append(b, `","query":`...)
+	b = appendJSONString(b, r.URL.RawQuery)
+	b = appendHeaders(b, "req_", info.requestHeaders, r.Header)
+	b = appendHeaders(b, "resp_", info.responseHeaders, responseHeader)
+	b = append(b, "}\n"...)
+	_, _ = l.out.Write(b)
+	*bp = b
+	l.pool.Put(bp)
+}
+
+func appendHeaders(b []byte, prefix string, names []string, header http.Header) []byte {
+	for _, name := range names {
+		b = append(b, `,"`...)
+		b = append(b, prefix...)
+		for i := 0; i < len(name); i++ {
+			c := name[i]
+			switch {
+			case c == '-':
+				c = '_'
+			case 'A' <= c && c <= 'Z':
+				c += 'a' - 'A'
+			}
+			if c == '"' || c == '\\' || c < 0x20 {
+				c = '_'
+			}
+			b = append(b, c)
+		}
+		b = append(b, `":`...)
+		values := header[name]
+		if len(values) == 1 {
+			b = appendJSONString(b, values[0])
+		} else {
+			b = appendJSONString(b, strings.Join(values, ","))
+		}
+	}
+	return b
+}
+
+const hexDigits = "0123456789abcdef"
+
+// appendJSONString appends s as a JSON string, escaped the way log/slog's JSON handler does.
+func appendJSONString(b []byte, s string) []byte {
+	b = append(b, '"')
+	start := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c >= 0x20 && c != '"' && c != '\\' {
+				i++
+				continue
+			}
+			b = append(b, s[start:i]...)
+			b = append(b, '\\')
+			switch c {
+			case '"', '\\':
+				b = append(b, c)
+			case '\n':
+				b = append(b, 'n')
+			case '\r':
+				b = append(b, 'r')
+			case '\t':
+				b = append(b, 't')
+			default:
+				b = append(b, 'u', '0', '0', hexDigits[c>>4], hexDigits[c&0xf])
+			}
+			i++
+			start = i
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			b = append(b, s[start:i]...)
+			b = append(b, `�`...)
+			i += size
+			start = i
+			continue
+		}
+		if r == ' ' || r == ' ' {
+			b = append(b, s[start:i]...)
+			b = append(b, `\u202`...)
+			b = append(b, hexDigits[r&0xf])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	b = append(b, s[start:]...)
+	return append(b, '"')
+}

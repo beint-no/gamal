@@ -67,3 +67,40 @@ gamal preserves Kamal's production-facing names and paths:
 
 This lets gamal manage deployments previously created by Kamal within its
 [supported scope](history-and-comparison.md#scope).
+
+## gamal-proxy
+
+gamal-proxy is a replacement for the `kamal-proxy` container, built from this
+repository for the deployments gamal makes: one target per service, host
+routing, Let's Encrypt certificates, request and response buffering, and
+deploys that wait for the new target's health check and then drain the old
+target. It answers to the same `kamal-proxy` commands, reads and writes the
+same state file and certificate cache, and writes the same access log lines,
+so it starts from what `kamal-proxy` left in the `kamal-proxy-config` volume,
+and `kamal-proxy` can start from what gamal-proxy leaves there.
+[History and comparison](history-and-comparison.md#gamal-proxy) lists what it
+leaves out and what it measures.
+
+Build its image on the host, where images stay in the local Docker engine:
+
+```sh
+make proxy                                  # dist/gamal-proxy for linux/amd64
+scp dist/gamal-proxy host:gamal-proxy
+ssh host './gamal-proxy image'              # builds gamal-proxy:<version>
+```
+
+Switch a host to it from any application that deploys there, and switch back
+the same way:
+
+```sh
+ssh host 'echo gamal-proxy > .kamal/proxy/image && echo 0.2.0 > .kamal/proxy/image_version'
+gamal proxy reboot -y
+
+ssh host 'rm .kamal/proxy/image .kamal/proxy/image_version'    # back to kamal-proxy
+gamal proxy reboot -y
+```
+
+`gamal proxy reboot` first checks that the image exists on the host and leaves
+the running proxy alone when it does not. The reboot replaces the container, so
+requests fail for the second or two between the old proxy stopping and the new
+one listening.

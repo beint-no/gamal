@@ -197,3 +197,15 @@ func commandExitCode(err error) int {
 	}
 	return -1
 }
+
+func TestProxyEnsureImageChecksBeforePulling(t *testing.T) {
+	cfg := &config.Config{RunDirectory: ".kamal"}
+	want := `image="$(cat .kamal/proxy/image 2>/dev/null || echo basecamp/kamal-proxy):$(cat .kamal/proxy/image_version 2>/dev/null || echo ` +
+		config.ProxyDefaultVersion + `)"; docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"`
+	if got := ProxyEnsureImage(cfg); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if !strings.Contains(ProxyRunFromFiles(cfg), `$(cat .kamal/proxy/image 2>/dev/null || echo basecamp/kamal-proxy):$(cat .kamal/proxy/image_version`) {
+		t.Fatalf("run command lost the image: %s", ProxyRunFromFiles(cfg))
+	}
+}
