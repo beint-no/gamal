@@ -1,14 +1,15 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
 	"github.com/beint-no/gamal/internal/config"
 	"github.com/beint-no/gamal/internal/docker"
+	"github.com/beint-no/gamal/internal/proxy"
 	"github.com/beint-no/gamal/internal/remote"
 	"github.com/beint-no/gamal/internal/shell"
 )
@@ -41,56 +42,61 @@ func (e *Engine) ProxyBoot(ctx context.Context) error {
 				}
 			}
 			return e.eachHost(ctx, proxyHosts, func(ctx context.Context, host string) error {
-				if err := e.run(ctx, host, docker.Mkdir(e.Cfg.ProxyAppsDir())); err != nil {
-					return err
-				}
 				return e.runScript(ctx, host, docker.ProxyStartOrRun(e.Cfg))
 			})
 		}
 		return e.eachHost(ctx, proxyHosts, func(ctx context.Context, host string) error {
 			img, running, onNetwork := parseProxyState(mustCaptureIgnore(e, ctx, host, docker.InspectProxyState()))
-			if img != "" {
-				ver := img
-				if i := strings.LastIndex(img, ":"); i >= 0 {
-					ver = img[i+1:]
-				}
-				if !isGamalProxyImage(img) && config.CompareVersions(ver, config.ProxyMinVersion) < 0 {
-					return fmt.Errorf("kamal-proxy version %s is too old, run `gamal proxy reboot` to update to at least %s", ver, config.ProxyMinVersion)
-				}
-				// Fast path: kamal-proxy is already running on the kamal network.
-				if running && onNetwork {
-					return nil
-				}
+			if img != "" && img != config.ProxyImage() {
+				e.Info("%s runs %s; `gamal proxy reboot` replaces it with %s, refusing connections for about a second", host, img, config.ProxyImage())
+			}
+			// Fast path: the proxy is already running on the kamal network.
+			if running && onNetwork {
+				return nil
 			}
 			if !onNetwork {
 				if err := e.Exec.Run(ctx, host, remote.Command{Script: ensureNetworkScript}); err != nil {
 					return err
 				}
 			}
-			if err := e.run(ctx, host, docker.Mkdir(e.Cfg.ProxyAppsDir())); err != nil {
-				return err
-			}
 			if img != "" {
 				return e.run(ctx, host, docker.StartProxy())
 			}
-			if !e.Cfg.RegistryIsLoopbackNamed() && !e.Exec.IsLocal(host) {
-				if err := e.loginRemote(ctx); err != nil {
-					return err
-				}
+			if err := e.ensureProxyImage(ctx, host); err != nil {
+				return err
 			}
-			return e.runScript(ctx, host, docker.ProxyRunFromFiles(e.Cfg))
+			return e.runScript(ctx, host, docker.ProxyRun(e.Cfg))
 		})
 	})
 }
 
-// isGamalProxyImage reports whether the proxy container runs gamal-proxy, which is versioned
-// with gamal rather than with kamal-proxy.
-func isGamalProxyImage(image string) bool {
-	repo := image
-	if i := strings.LastIndex(repo, ":"); i > strings.LastIndex(repo, "/") {
-		repo = repo[:i]
+// ProxyImage builds the proxy image on the proxy hosts ahead of a boot or reboot.
+func (e *Engine) ProxyImage(ctx context.Context) error {
+	return e.eachHost(ctx, e.Cfg.ProxyHosts(), e.ensureProxyImage)
+}
+
+// ensureProxyImage builds this release's proxy image on host unless it is there. The image
+// holds the running gamal binary and is not kept in a registry.
+func (e *Engine) ensureProxyImage(ctx context.Context, host string) error {
+	if e.Opt.DryRun {
+		return nil
 	}
-	return path.Base(repo) == "gamal-proxy"
+	id, err := e.capture(ctx, host, docker.ProxyImageID())
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(id) != "" {
+		return nil
+	}
+	var buildContext bytes.Buffer
+	if err := proxy.WriteImageContext(&buildContext); err != nil {
+		return err
+	}
+	e.Hostf(hostLabel(e, host), "Building %s", config.ProxyImage())
+	if err := e.Exec.Run(ctx, host, remote.Command{Argv: docker.ProxyBuildImage(), Stdin: &buildContext}); err != nil {
+		return fmt.Errorf("build %s on %s: %w", config.ProxyImage(), host, err)
+	}
+	return nil
 }
 
 func mustCaptureIgnore(e *Engine, ctx context.Context, host string, argv []string) string {
@@ -124,17 +130,14 @@ func (e *Engine) ProxyReboot(ctx context.Context) error {
 			return err
 		}
 		err := e.eachHost(ctx, hosts, func(ctx context.Context, host string) error {
-			if err := e.runScript(ctx, host, docker.ProxyEnsureImage(e.Cfg)); err != nil {
-				return fmt.Errorf("proxy image is not available on %s, so the running proxy was left alone: %w", host, err)
+			// Build before stopping: a failed build must leave the running proxy alone.
+			if err := e.ensureProxyImage(ctx, host); err != nil {
+				return err
 			}
 			_ = e.audit(ctx, host, "Rebooted proxy")
 			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.StopProxy(), IgnoreError: true})
 			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.RemoveProxy(), IgnoreError: true})
-			_ = e.run(ctx, host, []string{"docker", "container", "prune", "--force", "--filter", "label=org.opencontainers.image.title=kamal-proxy"})
-			if err := e.run(ctx, host, docker.Mkdir(e.Cfg.ProxyAppsDir())); err != nil {
-				return err
-			}
-			return e.runScript(ctx, host, docker.ProxyRunFromFiles(e.Cfg))
+			return e.runScript(ctx, host, docker.ProxyRun(e.Cfg))
 		})
 		if err != nil {
 			return err

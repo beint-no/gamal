@@ -227,7 +227,7 @@ func TestAuditIdentityResolvedOncePerEngine(t *testing.T) {
 func TestProxyBootFastPathUsesOneInspect(t *testing.T) {
 	exec := &recordingExecutor{captureFunc: func(cmd remote.Command) (string, error) {
 		if len(cmd.Argv) >= 3 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "inspect" && cmd.Argv[2] == config.ProxyContainerName {
-			return "basecamp/kamal-proxy:" + config.ProxyDefaultVersion + "\ttrue\t1", nil
+			return config.ProxyImage() + "\ttrue\t1", nil
 		}
 		return "", nil
 	}}
@@ -252,29 +252,6 @@ func TestProxyBootFastPathUsesOneInspect(t *testing.T) {
 	}
 	if len(exec.commands) != 1 {
 		t.Fatalf("got %d commands on fast path, want 1 inspect: %v", len(exec.commands), exec.commands)
-	}
-}
-
-func TestProxyBootRejectsOldProxyVersion(t *testing.T) {
-	exec := &recordingExecutor{captureResult: "basecamp/kamal-proxy:v0.8.0\ttrue\t1"}
-	e := &Engine{
-		Cfg: &config.Config{
-			Service:      "app",
-			Version:      "v1",
-			RunDirectory: ".kamal",
-			PrimaryRole:  "web",
-			Roles: []config.Role{{
-				Name:  "web",
-				Hosts: []string{"local"},
-				Proxy: &config.Proxy{Enabled: true},
-			}},
-		},
-		Exec:    exec,
-		Opt:     Options{Out: io.Discard, Err: io.Discard},
-		holding: true,
-	}
-	if err := e.ProxyBoot(context.Background()); err == nil || !strings.Contains(err.Error(), "too old") {
-		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

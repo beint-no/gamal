@@ -17,7 +17,7 @@ import (
 
 const (
 	statusClientClosedRequest = 499
-	healthCheckUserAgent      = "kamal-proxy"
+	healthCheckUserAgent      = "gamal-proxy"
 
 	defaultTargetTimeout       = 30 * time.Second
 	defaultHealthCheckPath     = "/up"
@@ -42,18 +42,18 @@ var (
 )
 
 type targetOptions struct {
-	HealthCheckPath     string
-	HealthCheckInterval time.Duration
-	HealthCheckTimeout  time.Duration
-	ResponseTimeout     time.Duration
-	BufferRequests      bool
-	BufferResponses     bool
-	MaxMemoryBufferSize int64
-	MaxRequestBodySize  int64
-	MaxResponseBodySize int64
-	LogRequestHeaders   []string
-	LogResponseHeaders  []string
-	ForwardHeaders      bool
+	HealthCheckPath     string        `json:"health_check_path"`
+	HealthCheckInterval time.Duration `json:"health_check_interval"`
+	HealthCheckTimeout  time.Duration `json:"health_check_timeout"`
+	ResponseTimeout     time.Duration `json:"response_timeout"`
+	BufferRequests      bool          `json:"buffer_requests"`
+	BufferResponses     bool          `json:"buffer_responses"`
+	MaxMemoryBufferSize int64         `json:"max_memory_buffer_size"`
+	MaxRequestBodySize  int64         `json:"max_request_body_size"`
+	MaxResponseBodySize int64         `json:"max_response_body_size"`
+	LogRequestHeaders   []string      `json:"log_request_headers"`
+	LogResponseHeaders  []string      `json:"log_response_headers"`
+	ForwardHeaders      bool          `json:"forward_headers"`
 }
 
 func (o *targetOptions) applyDefaults() {

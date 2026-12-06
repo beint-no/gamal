@@ -172,10 +172,11 @@ func (f *flags) cmdProxy() *command {
 	var follow, skipTS bool
 	return &command{
 		use:   "proxy",
-		short: "Manage kamal-proxy",
+		short: "Manage gamal-proxy",
 		subcmds: []*command{
 			{use: "boot", short: "Boot proxy on servers", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyBoot(ctx) })},
-			{use: "reboot", short: "Reboot proxy on servers", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyReboot(ctx) })},
+			{use: "image", short: "Build the proxy image on servers ahead of a boot or reboot", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyImage(ctx) })},
+			{use: "reboot", short: "Replace the proxy container on servers with this release's", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyReboot(ctx) })},
 			{use: "start", short: "Start existing proxy container", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyStart(ctx) })},
 			{use: "stop", short: "Stop existing proxy container", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyStop(ctx) })},
 			{use: "restart", short: "Restart proxy", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.ProxyRestart(ctx) })},

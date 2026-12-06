@@ -125,10 +125,14 @@ func bufferRequestBody(r *http.Request, maxMemory, maxBody int64) (*bufferedBody
 	return body, nil
 }
 
+// spillDir is where bodies too large for memory are buffered; empty means the system's
+// temporary directory.
+var spillDir string
+
 // spill copies src to a temporary file that is already unlinked, so it cannot outlive the
 // process, and rewinds it for reading.
 func spill(src io.Reader) (*os.File, int64, error) {
-	file, err := os.CreateTemp("", "proxy-buffer-")
+	file, err := os.CreateTemp(spillDir, "proxy-buffer-")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -215,7 +219,7 @@ func (b *bufferedResponse) Write(p []byte) (int, error) {
 		}
 		b.mem.Write(rest[:room])
 		rest = rest[room:]
-		file, err := os.CreateTemp("", "proxy-buffer-")
+		file, err := os.CreateTemp(spillDir, "proxy-buffer-")
 		if err != nil {
 			b.failed = err
 			return len(p), nil

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -26,7 +25,7 @@ func BenchmarkForward(b *testing.B) {
 	defer backend.Close()
 	dir, _ := os.MkdirTemp("/tmp", "gamal-proxy-bench")
 	defer os.RemoveAll(dir)
-	server := NewServer(Config{Bind: "127.0.0.1", ConfigDir: dir, SocketPath: filepath.Join(dir, "proxy.sock"), LogOutput: io.Discard})
+	server := NewServer(Config{Bind: "127.0.0.1", DataDir: dir, LogOutput: io.Discard})
 	if err := server.Start(); err != nil {
 		b.Fatal(err)
 	}

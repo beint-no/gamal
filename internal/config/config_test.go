@@ -191,7 +191,7 @@ env:
 	proxy := docker.ProxyDeploy(cfg, role, "deadbeef")
 	pj := join(proxy)
 	for _, want := range []string{
-		"kamal-proxy deploy billing-web",
+		"gamal proxyd deploy billing-web",
 		"--target=deadbeef:8080",
 		"--host=app.example.com",
 		"--host=alt.example.com",

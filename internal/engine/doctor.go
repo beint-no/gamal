@@ -78,9 +78,9 @@ func (e *Engine) Doctor(ctx context.Context) error {
 		if _, usesProxy := proxyHosts[host]; usesProxy {
 			img, _ := e.captureIgnore(ctx, host, docker.InspectProxyImage())
 			if img == "" {
-				check(host+" kamal-proxy", fmt.Errorf("not running"), "boot with gamal proxy boot")
+				check(host+" gamal-proxy", fmt.Errorf("not running"), "boot with gamal proxy boot")
 			} else {
-				check(host+" kamal-proxy", nil, img)
+				check(host+" gamal-proxy", nil, img)
 			}
 		}
 		for _, net := range docker.ExtraNetworks(e.Cfg.Roles) {

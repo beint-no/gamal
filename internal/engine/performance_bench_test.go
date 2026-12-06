@@ -39,7 +39,7 @@ func (e *benchmarkExecutor) Capture(_ context.Context, _ string, cmd remote.Comm
 	case strings.Contains(joined, ".State.Health"):
 		return "healthy", nil
 	case strings.Contains(joined, config.ProxyContainerName):
-		return "basecamp/kamal-proxy:" + config.ProxyDefaultVersion + "\ttrue\t1", nil
+		return config.ProxyImage() + "\ttrue\t1", nil
 	case strings.Contains(joined, "--quiet"):
 		return "container-id", nil
 	case strings.Contains(joined, "status=running"):

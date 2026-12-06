@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -23,9 +24,11 @@ type serviceArgs struct {
 	Message      string
 }
 
+func controlSocket(dataDir string) string { return filepath.Join(dataDir, "control.sock") }
+
 func (s *Server) startControl() error {
-	_ = os.Remove(s.cfg.SocketPath)
-	listener, err := net.Listen("unix", s.cfg.SocketPath)
+	_ = os.Remove(s.cfg.socketPath())
+	listener, err := net.Listen("unix", s.cfg.socketPath())
 	if err != nil {
 		return err
 	}

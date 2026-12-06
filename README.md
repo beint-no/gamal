@@ -1,9 +1,10 @@
 # gamal
 
-gamal is a partial Go port of [Kamal 2.12](https://github.com/basecamp/kamal),
-focused on fast single-binary deploys and same-host builds. It uses the same
-`config/deploy.yml` format and `kamal-proxy` runtime contract, but is not a
-line-for-line port.
+gamal deploys containerized apps to Docker hosts without downtime. It began as
+a partial Go port of [Kamal 2.12](https://github.com/basecamp/kamal) and keeps
+its `config/deploy.yml` format, focused on fast deploys and same-host builds.
+One binary holds both the deploy tool and gamal-proxy, the reverse proxy it
+puts in front of the apps.
 
 See [History and comparison](history-and-comparison.md) for its origins, design
 differences, and intentionally unsupported Kamal features.
@@ -49,58 +50,55 @@ target is local.
 | `deploy`, `redeploy`, `rollback`, `setup`, `remove` | Manage a rollout |
 | `doctor`, `plan`, `config`, `details`, `audit` | Inspect before or after a rollout |
 | `app …` | Manage application containers, logs, and commands |
-| `proxy …` | Manage `kamal-proxy` |
+| `proxy …` | Manage `gamal-proxy` |
 | `build …`, `registry …` | Manage images and registry access |
 | `lock …`, `prune …`, `server …` | Manage deployment infrastructure |
 
 Run `gamal help` or `gamal <command> --help` for flags and subcommands.
 
-## Runtime compatibility
+## Layout on a host
 
-gamal preserves Kamal's production-facing names and paths:
+gamal keeps Kamal's names for what an application sees:
 
-- Docker network and proxy container: `kamal` and `kamal-proxy`
-- Proxy settings: `.kamal/proxy/options`
+- Docker network: `kamal`
 - App environment: `.kamal/apps/<service>/env/roles/<role>.env`
 - Deploy lock: `.kamal/lock-<service>[-<destination>]`
 - Container labels and names used by Kamal 2.12
 
-This lets gamal manage deployments previously created by Kamal within its
-[supported scope](history-and-comparison.md#scope).
-
 ## gamal-proxy
 
-gamal-proxy is a replacement for the `kamal-proxy` container, built from this
-repository for the deployments gamal makes: one target per service, host
-routing, Let's Encrypt certificates, request and response buffering, and
-deploys that wait for the new target's health check and then drain the old
-target. It answers to the same `kamal-proxy` commands, reads and writes the
-same state file and certificate cache, and writes the same access log lines,
-so it starts from what `kamal-proxy` left in the `kamal-proxy-config` volume,
-and `kamal-proxy` can start from what gamal-proxy leaves there.
-[History and comparison](history-and-comparison.md#gamal-proxy) lists what it
-leaves out and what it measures.
+gamal-proxy routes each host name to the one running container of its
+service, with Let's Encrypt certificates. A deploy starts the new container,
+waits for its health check, switches traffic, and lets the old container
+finish its requests. [History and comparison](history-and-comparison.md#gamal-proxy)
+covers how it relates to kamal-proxy.
 
-Build its image on the host, where images stay in the local Docker engine:
+The proxy is the gamal binary itself, run as `gamal proxyd` in the
+`gamal-proxy` container. The first deploy builds the image `gamal-proxy:<version>`
+on the host from the running binary, so there is nothing to pull and the proxy
+always matches the gamal that deploys. gamal must run on Linux to build it.
+
+The container runs as the deploying user and keeps everything in plain files
+of that user:
+
+| Path on the host | Contents |
+| --- | --- |
+| `.kamal/proxy/options` | Extra `docker run` options, such as the ports to publish (default `--publish 80:80 --publish 443:443 --log-opt max-size=10m`) |
+| `.kamal/proxy/data/state.json` | Services and targets, restored when the proxy starts |
+| `.kamal/proxy/data/certs/<host>` | Certificate and key of each host |
+| `gamal-proxy-logs/YYYY-MM-DD.jsonl` | One JSON line per request and proxy event, one file per UTC day, kept 14 days |
+
+`docker logs gamal-proxy` holds the proxy's own events (starts, deploys,
+errors) but not requests.
+
+After upgrading gamal, a deploy says when the running proxy is from another
+release. Replace it with:
 
 ```sh
-make proxy                                  # dist/gamal-proxy for linux/amd64
-scp dist/gamal-proxy host:gamal-proxy
-ssh host './gamal-proxy image'              # builds gamal-proxy:<version>
+gamal proxy image     # optional: build ahead, so the reboot only swaps containers
+gamal proxy reboot
 ```
 
-Switch a host to it from any application that deploys there, and switch back
-the same way:
-
-```sh
-ssh host 'echo gamal-proxy > .kamal/proxy/image && echo 0.2.0 > .kamal/proxy/image_version'
-gamal proxy reboot -y
-
-ssh host 'rm .kamal/proxy/image .kamal/proxy/image_version'    # back to kamal-proxy
-gamal proxy reboot -y
-```
-
-`gamal proxy reboot` first checks that the image exists on the host and leaves
-the running proxy alone when it does not. The reboot replaces the container, so
-requests fail for the second or two between the old proxy stopping and the new
-one listening.
+The reboot builds the image before it stops anything. Connections are refused
+for about a second while the containers swap; state, certificates and logs
+carry over because they live on the host.
