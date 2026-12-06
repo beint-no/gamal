@@ -1,0 +1,22 @@
+# History
+
+gamal began in 2026 as a partial Go port of
+[Kamal 2.12](https://github.com/basecamp/kamal), written to deploy from the
+same `config/deploy.yml` with one static binary, without SSH for local targets
+and without a registry round trip for same-host builds. Version 0.1 drove
+Kamal's proxy, [kamal-proxy](https://github.com/basecamp/kamal-proxy), and
+kept Kamal's names on the host.
+
+- **0.2** added gamal-proxy, a smaller replacement for kamal-proxy that kept
+  its command line, state file and log format so that it could take over a
+  running host in place.
+- **0.3** moved the proxy into the gamal binary, which builds the proxy image
+  on the host, and put the proxy's logs, state and certificates in plain files
+  on the host. Compatibility with kamal-proxy ended here.
+- **0.4** renamed what was left: `.kamal` became `.gamal`, the `KAMAL_*`
+  variables became `GAMAL_*`, the Docker network is `gamal` by default, and
+  the Kamal protocol version check is gone.
+
+The configuration format still resembles Kamal's, and parts of the code remain
+adapted from it; the [license](LICENSE) carries its copyright notice. gamal
+does not track Kamal and does not aim to run Kamal projects unchanged.

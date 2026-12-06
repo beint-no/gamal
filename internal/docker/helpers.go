@@ -27,11 +27,11 @@ func ExtractVersion(name, prefix string) string {
 	return ""
 }
 
-// ExtraNetworks is every role `options.network` besides the default kamal bridge.
-func ExtraNetworks(roles []config.Role) []string {
-	seen := map[string]struct{}{config.DockerNetwork: {}}
+// ExtraNetworks is every role `options.network` besides the shared network.
+func ExtraNetworks(cfg *config.Config) []string {
+	seen := map[string]struct{}{cfg.Network: {}}
 	var out []string
-	for _, r := range roles {
+	for _, r := range cfg.Roles {
 		n, _ := r.Options["network"].(string)
 		if n == "" {
 			continue

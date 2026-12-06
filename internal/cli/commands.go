@@ -301,24 +301,24 @@ func runInit() error {
 		}
 		fmt.Println("Created configuration file in config/deploy.yml")
 	}
-	sec := ".kamal/secrets"
+	sec := ".gamal/secrets"
 	if _, err := os.Stat(sec); os.IsNotExist(err) {
-		if err := os.MkdirAll(".kamal", 0o755); err != nil {
+		if err := os.MkdirAll(".gamal", 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(sec, []byte("# REGISTRY_PASSWORD=...\n"), 0o600); err != nil {
 			return err
 		}
-		fmt.Println("Created .kamal/secrets file")
+		fmt.Println("Created .gamal/secrets file")
 	} else if err != nil {
 		return err
 	}
-	hooks := ".kamal/hooks"
+	hooks := ".gamal/hooks"
 	if _, err := os.Stat(hooks); os.IsNotExist(err) {
 		if err := os.MkdirAll(hooks, 0o755); err != nil {
 			return err
 		}
-		fmt.Println("Created sample hooks in .kamal/hooks")
+		fmt.Println("Created sample hooks in .gamal/hooks")
 	} else if err != nil {
 		return err
 	}

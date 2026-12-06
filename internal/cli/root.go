@@ -239,7 +239,7 @@ func (f *flags) cmdConfig() *command {
 func (f *flags) cmdInit() *command {
 	return &command{
 		use:   "init",
-		short: "Create config stub in config/deploy.yml and secrets stub in .kamal",
+		short: "Create config stub in config/deploy.yml and secrets stub in .gamal",
 		run: func(context.Context, []string) error {
 			return runInit()
 		},
@@ -269,16 +269,15 @@ func (f *flags) cmdVersion() *command {
 		run: func(context.Context, []string) error {
 			if f.JSON {
 				if err := jsonv2.MarshalWrite(f.Out, map[string]string{
-					"gamal":    version.Version,
-					"protocol": version.Protocol,
-					"runtime":  version.Runtime(),
+					"gamal":   version.Version,
+					"runtime": version.Runtime(),
 				}, jsonv2.Deterministic(true)); err != nil {
 					return err
 				}
 				fmt.Fprintln(f.Out)
 				return nil
 			}
-			fmt.Fprintf(f.Out, "gamal %s\nprotocol %s\n%s\n", version.Version, version.Protocol, version.Runtime())
+			fmt.Fprintf(f.Out, "gamal %s\n%s\n", version.Version, version.Runtime())
 			return nil
 		},
 	}

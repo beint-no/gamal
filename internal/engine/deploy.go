@@ -36,7 +36,7 @@ func (e *Engine) deploy(ctx context.Context, full bool) error {
 		}
 	}
 	err := e.withLock(ctx, func() error {
-		if err := e.hook(ctx, "pre-deploy", map[string]string{"KAMAL_HOSTS": strings.Join(e.Cfg.Hosts(), ",")}); err != nil {
+		if err := e.hook(ctx, "pre-deploy", map[string]string{"GAMAL_HOSTS": strings.Join(e.Cfg.Hosts(), ",")}); err != nil {
 			return err
 		}
 		if full {
@@ -62,7 +62,7 @@ func (e *Engine) deploy(ctx context.Context, full bool) error {
 		return err
 	}
 	if err := e.hook(ctx, "post-deploy", map[string]string{
-		"KAMAL_RUNTIME": fmt.Sprintf("%d", int(time.Since(start).Seconds())),
+		"GAMAL_RUNTIME": fmt.Sprintf("%d", int(time.Since(start).Seconds())),
 	}); err != nil {
 		return err
 	}

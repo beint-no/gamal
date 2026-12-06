@@ -18,13 +18,16 @@ func parse(raw map[string]any) (*Config, error) {
 		HooksPath:        DefaultHooks,
 		SecretsPath:      DefaultSecrets,
 		RunDirectory:     DefaultRunDir,
+		Network:          DefaultNetwork,
 		Labels:           map[string]string{},
 		Secrets:          map[string]string{},
 	}
 
 	c.Service = Stringify(raw["service"])
 	c.Image = Stringify(raw["image"])
-	c.MinimumVersion = Stringify(raw["minimum_version"])
+	if v := Stringify(raw["network"]); v != "" {
+		c.Network = v
+	}
 	if v, ok := raw["retain_containers"]; ok {
 		c.RetainContainers = intVal(v, DefaultRetain)
 	}

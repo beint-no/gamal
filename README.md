@@ -1,13 +1,10 @@
 # gamal
 
-gamal deploys containerized apps to Docker hosts without downtime. It began as
-a partial Go port of [Kamal 2.12](https://github.com/basecamp/kamal) and keeps
-its `config/deploy.yml` format, focused on fast deploys and same-host builds.
-One binary holds both the deploy tool and gamal-proxy, the reverse proxy it
-puts in front of the apps.
-
-See [History and comparison](history-and-comparison.md) for its origins, design
-differences, and intentionally unsupported Kamal features.
+gamal deploys containerized apps to Docker hosts without downtime. One static
+binary holds the deploy tool and gamal-proxy, the reverse proxy it puts in
+front of the apps. It is built for a few hosts that build their own images:
+when every target is the local machine, gamal builds into the local Docker
+engine and runs everything without SSH or a registry round trip.
 
 ## Install
 
@@ -21,8 +18,71 @@ make test
 make install        # installs ~/.local/bin/gamal
 ```
 
-To start a new project, run `gamal init`. Existing Kamal 2.12 projects can keep
-their `config/deploy.yml`, destination overlays, `.kamal/secrets`, and hooks.
+To start a new project, run `gamal init`. It writes `config/deploy.yml` and
+`.gamal/secrets`.
+
+## Configuration
+
+`config/deploy.yml` describes one application:
+
+```yaml
+service: shop                 # names containers, env files and the deploy lock
+image: shop
+
+servers:
+  web:
+    hosts:
+      - 127.0.0.1
+    options:                  # extra `docker run` options for this role
+      add-host:
+        - api.example.com:172.18.0.1
+
+proxy:
+  hosts:
+    - shop.example.com
+  ssl: true                   # Let's Encrypt certificate per host
+  app_port: 8080
+  healthcheck:
+    path: /up
+  response_timeout: 30s
+  buffering:
+    requests: true
+    responses: true
+
+registry:
+  server: 127.0.0.1:5000
+  username: local
+  password: local
+
+builder:
+  arch: amd64
+  context: "."
+  driver: docker
+
+env:
+  clear:
+    PORT: "8080"
+  secret:                     # values come from .gamal/secrets
+    - DATABASE_PASSWORD
+
+volumes:
+  - /srv/shop/files:/files
+
+ssh:
+  user: deploy
+```
+
+Other top-level keys: `retain_containers`, `deploy_timeout`, `drain_timeout`,
+`readiness_delay`, `stop_timeout`, `primary_role`, `labels`, `logging`,
+`hooks_path`, `secrets_path`, `run_directory`, and `network` (the Docker
+network shared by the proxy and the apps, `gamal` by default). A destination
+overlay `config/deploy.<destination>.yml` is merged over the base file with
+`-d <destination>`, which also reads `.gamal/secrets.<destination>`.
+
+`gamal config` prints the resolved configuration. Containers receive
+`GAMAL_VERSION`, `GAMAL_CONTAINER_NAME`, `GAMAL_HOST` and, with a destination,
+`GAMAL_DESTINATION`. Hooks in `.gamal/hooks` run around deploys with
+`GAMAL_*` variables unless `--skip-hooks` is given.
 
 ## Deploy
 
@@ -58,20 +118,23 @@ Run `gamal help` or `gamal <command> --help` for flags and subcommands.
 
 ## Layout on a host
 
-gamal keeps Kamal's names for what an application sees:
+gamal keeps its files in `.gamal` under the deploying user's home directory:
 
-- Docker network: `kamal`
-- App environment: `.kamal/apps/<service>/env/roles/<role>.env`
-- Deploy lock: `.kamal/lock-<service>[-<destination>]`
-- Container labels and names used by Kamal 2.12
+- App environment: `.gamal/apps/<service>/env/roles/<role>.env`
+- Deploy lock: `.gamal/lock-<service>[-<destination>]`
+- Audit log: `.gamal/<service>-audit.log`
+- Proxy files: see below
+
+Containers are named `<service>-<role>-<version>`, labelled `service`, `role`
+and `destination`, and attached to the `gamal` Docker network.
 
 ## gamal-proxy
 
 gamal-proxy routes each host name to the one running container of its
 service, with Let's Encrypt certificates. A deploy starts the new container,
 waits for its health check, switches traffic, and lets the old container
-finish its requests. [History and comparison](history-and-comparison.md#gamal-proxy)
-covers how it relates to kamal-proxy.
+finish its requests. Each service has one target; there are no path
+prefixes, rollouts, custom certificates, HTTP/3 or metrics.
 
 The proxy is the gamal binary itself, run as `gamal proxyd` in the
 `gamal-proxy` container. The first deploy builds the image `gamal-proxy:<version>`
@@ -83,9 +146,9 @@ of that user:
 
 | Path on the host | Contents |
 | --- | --- |
-| `.kamal/proxy/options` | Extra `docker run` options, such as the ports to publish (default `--publish 80:80 --publish 443:443 --log-opt max-size=10m`) |
-| `.kamal/proxy/data/state.json` | Services and targets, restored when the proxy starts |
-| `.kamal/proxy/data/certs/<host>` | Certificate and key of each host |
+| `.gamal/proxy/options` | Extra `docker run` options, such as the ports to publish (default `--publish 80:80 --publish 443:443 --log-opt max-size=10m`) |
+| `.gamal/proxy/data/state.json` | Services and targets, restored when the proxy starts |
+| `.gamal/proxy/data/certs/<host>` | Certificate and key of each host |
 | `gamal-proxy-logs/YYYY-MM-DD.jsonl` | One JSON line per request and proxy event, one file per UTC day, kept 14 days |
 
 `docker logs gamal-proxy` holds the proxy's own events (starts, deploys,
@@ -102,3 +165,8 @@ gamal proxy reboot
 The reboot builds the image before it stops anything. Connections are refused
 for about a second while the containers swap; state, certificates and logs
 carry over because they live on the host.
+
+## History
+
+gamal started as a Go port of Kamal. [history.md](history.md) tells how it
+became its own project.

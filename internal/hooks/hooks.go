@@ -44,16 +44,13 @@ func env(cfg *config.Config, performer string, extra map[string]string) []string
 		}
 	}
 	kv := map[string]string{
-		"KAMAL_RECORDED_AT":     "",
-		"KAMAL_PERFORMER":       performer,
-		"KAMAL_VERSION":         cfg.Version,
-		"KAMAL_SERVICE_VERSION": cfg.Service + "@" + cfg.AbbreviatedVersion(),
-		"KAMAL_SERVICE":         cfg.Service,
+		"GAMAL_RECORDED_AT":     "",
+		"GAMAL_PERFORMER":       performer,
 		"GAMAL_VERSION":         cfg.Version,
+		"GAMAL_SERVICE_VERSION": cfg.Service + "@" + cfg.AbbreviatedVersion(),
 		"GAMAL_SERVICE":         cfg.Service,
 	}
 	if cfg.Destination != "" {
-		kv["KAMAL_DESTINATION"] = cfg.Destination
 		kv["GAMAL_DESTINATION"] = cfg.Destination
 	}
 	maps.Copy(kv, extra)

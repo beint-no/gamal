@@ -19,7 +19,7 @@ func TestUploadLocalWritesFile(t *testing.T) {
 	}
 	defer m.Close()
 
-	dest := ".kamal/apps/app/env/roles/web.env"
+	dest := ".gamal/apps/app/env/roles/web.env"
 	body := "EC_PRIVATE_KEY_PEM=-----BEGIN\nKEY-----\n"
 	if err := m.Upload(context.Background(), "", dest, body, 0o600); err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestUploadLocalTightensExistingFilePermissions(t *testing.T) {
 	}
 	defer m.Close()
 
-	dest := ".kamal/apps/app/env/roles/web.env"
+	dest := ".gamal/apps/app/env/roles/web.env"
 	path := filepath.Join(home, dest)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func TestAppendLocalCreatesAndAppends(t *testing.T) {
 	}
 	defer m.Close()
 
-	dest := ".kamal/app-audit.log"
+	dest := ".gamal/app-audit.log"
 	if err := m.Append(context.Background(), "local", dest, "line 1"); err != nil {
 		t.Fatal(err)
 	}

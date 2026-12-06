@@ -113,9 +113,9 @@ func TestExtraNetworks(t *testing.T) {
 	roles := []config.Role{
 		{Name: "web", Options: map[string]any{"network": "app-ipv6"}},
 		{Name: "web", Options: map[string]any{"network": "app-ipv6"}},
-		{Name: "jobs", Options: map[string]any{"network": "kamal"}},
+		{Name: "jobs", Options: map[string]any{"network": "gamal"}},
 	}
-	got := ExtraNetworks(roles)
+	got := ExtraNetworks(&config.Config{Network: "gamal", Roles: roles})
 	if len(got) != 1 || got[0] != "app-ipv6" {
 		t.Fatalf("%v", got)
 	}
@@ -199,12 +199,12 @@ func commandExitCode(err error) int {
 }
 
 func TestProxyRunKeepsStateAndLogsOnTheHost(t *testing.T) {
-	cfg := &config.Config{RunDirectory: ".kamal"}
-	want := `mkdir -p -m 700 "$PWD"/.kamal/proxy/data "$PWD"/gamal-proxy-logs && ` +
-		`echo $(cat .kamal/proxy/options 2>/dev/null || echo '--publish 80:80 --publish 443:443 --log-opt max-size=10m') ` +
-		config.ProxyImage() + ` | xargs docker run --name gamal-proxy --network kamal --detach --restart unless-stopped ` +
+	cfg := &config.Config{RunDirectory: ".gamal", Network: "gamal"}
+	want := `mkdir -p -m 700 "$PWD"/.gamal/proxy/data "$PWD"/gamal-proxy-logs && ` +
+		`echo $(cat .gamal/proxy/options 2>/dev/null || echo '--publish 80:80 --publish 443:443 --log-opt max-size=10m') ` +
+		config.ProxyImage() + ` | xargs docker run --name gamal-proxy --network gamal --detach --restart unless-stopped ` +
 		`--user "$(id -u):$(id -g)" --label service=gamal-proxy ` +
-		`--volume "$PWD"/.kamal/proxy/data:/data --volume "$PWD"/gamal-proxy-logs:/var/log/gamal-proxy`
+		`--volume "$PWD"/.gamal/proxy/data:/data --volume "$PWD"/gamal-proxy-logs:/var/log/gamal-proxy`
 	if got := ProxyRun(cfg); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

@@ -339,13 +339,12 @@ func (e *Engine) PrintBanner() {
 	if e.Opt.Quiet {
 		return
 	}
-	fmt.Fprintf(e.Opt.Err, "%s %s  protocol %s  %s\n",
-		color.Bold("gamal"), version.Version, version.Protocol, color.Dim(version.Runtime()))
+	fmt.Fprintf(e.Opt.Err, "%s %s  %s\n", color.Bold("gamal"), version.Version, color.Dim(version.Runtime()))
 }
 
 func (e *Engine) preConnect(ctx context.Context) error {
 	return e.hook(ctx, "pre-connect", map[string]string{
-		"KAMAL_HOSTS": strings.Join(e.Cfg.Hosts(), ","),
-		"KAMAL_LOCK":  fmt.Sprintf("%v", e.holding),
+		"GAMAL_HOSTS": strings.Join(e.Cfg.Hosts(), ","),
+		"GAMAL_LOCK":  fmt.Sprintf("%v", e.holding),
 	})
 }

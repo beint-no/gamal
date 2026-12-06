@@ -151,7 +151,7 @@ func TestCLIExecuteParsing(t *testing.T) {
 		if err := root.execute(context.Background(), []string{"version", "--json"}, &buf); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(buf.String(), `"protocol":"2.12.0"`) {
+		if !strings.Contains(buf.String(), `"gamal":"`) {
 			t.Fatalf("unexpected version json:\n%s", buf.String())
 		}
 	})
