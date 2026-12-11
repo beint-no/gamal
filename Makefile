@@ -1,6 +1,6 @@
 .PHONY: build test vet install release clean
 
-VERSION ?= 0.5.0
+VERSION ?= 0.5.1
 LDFLAGS := -s -w -X github.com/beint-no/gamal/internal/version.Version=$(VERSION)
 
 build:
