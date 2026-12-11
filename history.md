@@ -24,3 +24,4 @@ kept Kamal's names on the host.
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal
 does not track Kamal and does not aim to run Kamal projects unchanged.
+- **0.5.1** rebuilds gamal and gamal-proxy on Go 1.27.5 with updated `golang.org/x` dependencies.
