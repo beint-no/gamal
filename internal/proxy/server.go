@@ -274,9 +274,7 @@ func (s *Server) serve(rec *recorder, r *http.Request, info *requestLog) {
 		info.target = t.addr
 		info.requestHeaders = t.opts.LogRequestHeaders
 		info.responseHeaders = t.opts.LogResponseHeaders
-		reached := s.forward(rec, r, t)
-		t.release()
-		if reached {
+		if s.forward(rec, r, t) {
 			r.Body.Close()
 			return
 		}
@@ -302,6 +300,10 @@ const (
 // forward sends the request to t. It reports false, with nothing written, when t could not be
 // reached and the request can be sent again.
 func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached bool) {
+	// ReverseProxy panics with http.ErrAbortHandler on a response copy error.
+	// Release this attempt even then, or the next drain waits for a vanished request.
+	defer t.release()
+
 	// A request can be sent again when it has no body or its body is held in memory.
 	resendable := !hasBody(r)
 	if body, ok := r.Body.(*bufferedBody); ok {

@@ -242,11 +242,14 @@ func (t *target) checkHealth(ctx context.Context, client *http.Client, url strin
 		return err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, readErr := io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("unexpected status (%d)", resp.StatusCode)
 	}
-	return nil
+	if errors.Is(readErr, context.DeadlineExceeded) {
+		return errHealthTimeout
+	}
+	return readErr
 }
 
 // drain waits for the requests in flight, then cuts the ones that outlast the timeout. Upgraded
