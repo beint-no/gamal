@@ -624,3 +624,56 @@ func TestRequestsWaitForAReplacedTargetInsteadOfFailing(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func truncatedResponse(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Length", "10")
+	io.WriteString(w, "short")
+}
+
+func TestAbortedResponseReleasesTarget(t *testing.T) {
+	for _, buffered := range []bool{false, true} {
+		t.Run(fmt.Sprintf("buffered=%t", buffered), func(t *testing.T) {
+			h := newHarness(t, "")
+			h.deploy(DeployArgs{Service: "web", Target: backend(t, truncatedResponse),
+				TargetOptions: targetOptions{BufferResponses: buffered}})
+			resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", h.server.HTTPPort()))
+			if err == nil {
+				_, err = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+			if err == nil {
+				t.Fatal("expected an aborted response")
+			}
+			target := h.server.router.services["web"].target.Load()
+			if n := target.inflight.Load(); n != 0 {
+				t.Fatalf("aborted response left %d requests in flight", n)
+			}
+		})
+	}
+}
+
+func TestIncompleteHealthResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"truncated", truncatedResponse},
+		{"stalled", func(w http.ResponseWriter, r *http.Request) {
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := httptest.NewServer(tc.handler)
+			defer app.Close()
+			target, err := newTarget(app.Listener.Addr().String(), targetOptions{HealthCheckTimeout: 250 * time.Millisecond})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer target.dispose()
+			if err := target.checkHealth(t.Context(), app.Client(), app.URL); err == nil {
+				t.Fatal("incomplete 200 response counted as healthy")
+			}
+		})
+	}
+}
