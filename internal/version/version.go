@@ -1,10 +1,18 @@
 package version
 
-import "runtime"
+import (
+	_ "embed"
+	"runtime"
+	"strings"
+)
 
 // Version is the gamal release. Override at link time with
 // -ldflags "-X github.com/beint-no/gamal/internal/version.Version=…".
-var Version = "0.5.0"
+//
+//go:embed VERSION
+var Version string
+
+func init() { Version = strings.TrimSpace(Version) }
 
 // ProxyRevision identifies the proxy code in this binary; package proxy sets it.
 var ProxyRevision = "dev"

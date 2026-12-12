@@ -16,12 +16,15 @@ kept Kamal's names on the host.
 - **0.4** renamed what was left: `.kamal` became `.gamal`, the `KAMAL_*`
   variables became `GAMAL_*`, the Docker network is `gamal` by default, and
   the Kamal protocol version check is gone.
-
 - **0.5** rejects unknown configuration keys, makes the registry optional for
   same-host deploys and drops the options that only existed for Kamal
   compatibility.
+- **0.5.1** rebuilds gamal and gamal-proxy on Go 1.27.5 with updated
+  `golang.org/x` dependencies.
+- **0.5.2** stops counting aborted responses as requests in flight and requires
+  health checks to return a complete 2xx response before switching traffic.
+  The CLI reports the same release for Go and Make builds.
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal
 does not track Kamal and does not aim to run Kamal projects unchanged.
-- **0.5.1** rebuilds gamal and gamal-proxy on Go 1.27.5 with updated `golang.org/x` dependencies.
