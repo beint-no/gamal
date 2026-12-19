@@ -173,14 +173,15 @@ func (t *target) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
 		// The client is gone and will not see this; the status is for the access log.
 		w.WriteHeader(statusClientClosedRequest)
+	case isDialError(err) && markUnreached(w):
+		// Nothing was sent; the server decides whether to try the service's target again,
+		// even if the unreachable old target is already draining for a replacement.
 	case t.draining.Load():
 		slog.Info("Request cancelled due to draining", "target", t.addr, "path", r.URL.Path)
 		writeError(w, http.StatusGatewayTimeout, "")
 	case isChunkedEncodingError(err):
 		slog.Info("Malformed request", "target", t.addr, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusBadRequest, "")
-	case isDialError(err) && markUnreached(w):
-		// Nothing was sent; the server decides whether to try the service's target again.
 	default:
 		slog.Error("Error while proxying", "target", t.addr, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusBadGateway, "")
