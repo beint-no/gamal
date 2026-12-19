@@ -61,20 +61,20 @@ func (c Config) certsPath() string {
 }
 
 type Server struct {
-	cfg    Config
-	router *Router
+	cfg     Config
+	tempDir string
+	router  *Router
 	log    *accessLog
 	certs  *autocert.Manager
 	cache  autocert.Cache
 	// acmeHTTP answers HTTP-01 challenges.
 	acmeHTTP http.Handler
 
-	httpListener    net.Listener
-	httpsListener   net.Listener
-	controlListener net.Listener
-	httpServer      *http.Server
-	httpsServer     *http.Server
-	controlServer   *http.Server
+	httpListener  net.Listener
+	httpsListener net.Listener
+	httpServer    *http.Server
+	httpsServer   *http.Server
+	controlServer *http.Server
 }
 
 func NewServer(cfg Config) *Server {
@@ -82,8 +82,9 @@ func NewServer(cfg Config) *Server {
 		cfg.LogOutput = os.Stdout
 	}
 	s := &Server{
-		cfg:    cfg,
-		router: NewRouter(cfg.statePath()),
+		cfg:     cfg,
+		tempDir: cfg.tempPath(),
+		router:  NewRouter(cfg.statePath()),
 		log:    newAccessLog(cfg.LogOutput, cfg.HTTPPort, cfg.HTTPSPort),
 		cache:  autocert.DirCache(cfg.certsPath()),
 	}
@@ -109,11 +110,10 @@ func NewServer(cfg Config) *Server {
 
 func (s *Server) Start() error {
 	// Bodies buffered to disk are unlinked while open, so anything here is left from a crash.
-	_ = os.RemoveAll(s.cfg.tempPath())
-	if err := os.MkdirAll(s.cfg.tempPath(), 0o700); err != nil {
+	_ = os.RemoveAll(s.tempDir)
+	if err := os.MkdirAll(s.tempDir, 0o700); err != nil {
 		return err
 	}
-	spillDir = s.cfg.tempPath()
 	s.router.restoreState()
 
 	var err error
@@ -121,6 +121,7 @@ func (s *Server) Start() error {
 		return err
 	}
 	if s.httpsListener, err = net.Listen("tcp", net.JoinHostPort(s.cfg.Bind, strconv.Itoa(s.cfg.HTTPSPort))); err != nil {
+		_ = s.httpListener.Close()
 		return err
 	}
 	s.httpServer = &http.Server{
@@ -147,6 +148,8 @@ func (s *Server) Start() error {
 		},
 	}
 	if err := s.startControl(); err != nil {
+		_ = s.httpListener.Close()
+		_ = s.httpsListener.Close()
 		return err
 	}
 	go s.httpServer.Serve(s.httpListener)
@@ -258,9 +261,16 @@ func (s *Server) serve(rec *recorder, r *http.Request, info *requestLog) {
 		return
 	}
 
+	// Ensure any request body buffered to disk is closed even if ReverseProxy aborts with a panic.
+	defer func() {
+		if body, ok := r.Body.(*bufferedBody); ok {
+			_ = body.Close()
+		}
+	}()
+
 	// A target that cannot be reached is tried again for a moment: a container that restarts or
 	// is replaced outside a deploy then costs its callers a short wait instead of an error.
-	deadline := time.Now().Add(unreachedRetryWindow)
+	var deadline time.Time
 	for {
 		t, stopMessage := svc.acquire()
 		if t == nil {
@@ -272,11 +282,14 @@ func (s *Server) serve(rec *recorder, r *http.Request, info *requestLog) {
 			return
 		}
 		info.target = t.addr
-		info.requestHeaders = t.opts.LogRequestHeaders
-		info.responseHeaders = t.opts.LogResponseHeaders
+		info.requestHeaders = t.logReqHeaders
+		info.responseHeaders = t.logRespHeaders
 		if s.forward(rec, r, t) {
 			r.Body.Close()
 			return
+		}
+		if deadline.IsZero() {
+			deadline = time.Now().Add(unreachedRetryWindow)
 		}
 		select {
 		case <-r.Context().Done():
@@ -309,7 +322,7 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached boo
 	if body, ok := r.Body.(*bufferedBody); ok {
 		resendable = body.rewind()
 	} else if t.opts.BufferRequests && hasBody(r) {
-		body, err := bufferRequestBody(r, t.opts.MaxMemoryBufferSize, t.opts.MaxRequestBodySize)
+		body, err := bufferRequestBody(r, s.tempDir, t.opts.MaxMemoryBufferSize, t.opts.MaxRequestBodySize)
 		if err != nil {
 			s.requestBodyError(rec, r, err)
 			return true
@@ -325,21 +338,17 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached boo
 		defer t.removeUpgrade(&cancel)
 		r = r.WithContext(ctx)
 	}
-	var try *attempt
-	if resendable {
-		try = &attempt{}
-		r = r.WithContext(context.WithValue(r.Context(), attemptKey{}, try))
-	}
-	unreached := func() bool { return try != nil && try.unreached }
+	rec.resendable = resendable
+	rec.unreached = false
 
 	if !t.opts.BufferResponses {
 		t.proxy.ServeHTTP(rec, r)
-		return !unreached()
+		return !rec.unreached
 	}
-	buffered := newBufferedResponse(rec, t.opts.MaxMemoryBufferSize, t.opts.MaxResponseBodySize)
+	buffered := newBufferedResponse(rec, s.tempDir, t.opts.MaxMemoryBufferSize, t.opts.MaxResponseBodySize)
 	defer buffered.release()
 	t.proxy.ServeHTTP(buffered, r)
-	if unreached() {
+	if rec.unreached {
 		return false
 	}
 	if err := buffered.send(); err != nil {

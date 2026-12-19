@@ -32,7 +32,6 @@ func (s *Server) startControl() error {
 	if err != nil {
 		return err
 	}
-	s.controlListener = listener
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /deploy", func(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +90,7 @@ func call(socketPath, command string, args any) ([]byte, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
 		},
 	}}
+	defer client.CloseIdleConnections()
 	resp, err := client.Post("http://gamal-proxy/"+command, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("gamal-proxy is not reachable: %w", err)

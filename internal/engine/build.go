@@ -43,7 +43,8 @@ func (e *Engine) Push(ctx context.Context) error {
 	}
 	argv := docker.Build(e.Cfg, e.Opt.NoCache)
 	e.Info("%s", strings.Join(argv, " "))
-	env := append(os.Environ(),
+	env := make([]string, 0, 2+len(e.Cfg.Builder.Secrets))
+	env = append(env,
 		"DOCKER_BUILDKIT=1",
 		"BUILDX_NO_DEFAULT_ATTESTATIONS=1",
 	)

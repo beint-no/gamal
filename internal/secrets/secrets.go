@@ -55,7 +55,7 @@ func parseFile(path string, dest map[string]string) error {
 func parse(src string, dest map[string]string) error {
 	i, lineNo := 0, 1
 	for i < len(src) {
-		for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
+		for i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
 			i++
 		}
 		if i >= len(src) {
@@ -97,16 +97,17 @@ func parse(src string, dest map[string]string) error {
 			valueStart++
 		}
 		expandValue := valueStart >= len(src) || src[valueStart] != '\''
+		entryLine := lineNo
 		val, next, lines, err := readValue(src, i)
 		if err != nil {
-			return fmt.Errorf("line %d: %w", lineNo, err)
+			return fmt.Errorf("line %d: %w", entryLine, err)
 		}
 		lineNo += lines
 		i = next
 		if expandValue {
 			val, err = expand(val, dest)
 			if err != nil {
-				return fmt.Errorf("line %d: %w", lineNo, err)
+				return fmt.Errorf("line %d: %w", entryLine, err)
 			}
 		}
 		dest[key] = val
@@ -117,6 +118,9 @@ func parse(src string, dest map[string]string) error {
 func readValue(src string, i int) (string, int, int, error) {
 	for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
 		i++
+	}
+	if i < len(src) && src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n' {
+		return "", i + 2, 1, nil
 	}
 	if i >= len(src) || src[i] == '\n' {
 		if i < len(src) && src[i] == '\n' {
@@ -134,7 +138,7 @@ func readValue(src string, i int) (string, int, int, error) {
 		for i < len(src) && src[i] != '\n' {
 			i++
 		}
-		val := strings.TrimRight(src[start:i], " \t")
+		val := strings.TrimRight(src[start:i], " \t\r")
 		if j := strings.Index(val, " #"); j >= 0 {
 			val = strings.TrimSpace(val[:j])
 		}
@@ -154,7 +158,7 @@ func readQuoted(src string, i int, quote byte, unescape bool) (string, int, int,
 		c := src[i]
 		if c == quote {
 			i++
-			for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
+			for i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
 				i++
 			}
 			if i < len(src) && src[i] == '\n' {

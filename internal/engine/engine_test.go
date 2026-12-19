@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -456,6 +457,74 @@ func TestEachHostCancelsSiblingsOnError(t *testing.T) {
 	}
 }
 
+func TestEngineConcurrentMultiHostOutputIsRaceFree(t *testing.T) {
+	exec := &recordingExecutor{captureResult: "app-web-v2\trunning\napp-web-v1\trunning"}
+	var out, errBuf bytes.Buffer
+	e := &Engine{
+		Cfg: &config.Config{
+			Service:      "app",
+			Version:      "v2",
+			RunDirectory: ".gamal", Network: "gamal",
+			PrimaryRole: "web",
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"h1", "h2", "h3", "h4"}}},
+		},
+		Exec: exec,
+		Opt:  Options{Out: &out, Err: &errBuf},
+	}
+	if err := e.Stale(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AppExec(context.Background(), []string{"echo", "hi"}, false, false, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(errBuf.String(), "[h1]") || !strings.Contains(out.String(), "App Host: h1") {
+		t.Fatalf("missing expected host output: out=%q err=%q", out.String(), errBuf.String())
+	}
+}
+
+func TestAppLogsWithoutPrimaryRoleReturnsError(t *testing.T) {
+	e := &Engine{
+		Cfg:  &config.Config{Service: "app", PrimaryRole: "web"},
+		Exec: &recordingExecutor{},
+		Opt:  Options{Out: io.Discard, Err: io.Discard},
+	}
+	if err := e.AppLogs(context.Background(), "", 10, "", "", false, true); err == nil {
+		t.Fatal("expected error when no primary role exists")
+	}
+}
+
+func TestPushDoesNotDuplicateEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var streamed remote.Command
+	exec := &recordingExecutor{streamFunc: func(cmd remote.Command) error {
+		streamed = cmd
+		return nil
+	}}
+	e := &Engine{
+		Cfg: &config.Config{
+			Root:         dir,
+			Service:      "app",
+			Image:        "app",
+			Version:      "v1",
+			PrimaryRole:  "web",
+			RunDirectory: ".gamal", Network: "gamal",
+			Builder: config.Builder{Driver: "docker", Dockerfile: "Dockerfile"},
+			Roles:   []config.Role{{Name: "web", Hosts: []string{"local"}}},
+		},
+		Exec: exec,
+		Opt:  Options{SkipHooks: true, DryRun: true, Out: io.Discard, Err: io.Discard},
+	}
+	if err := e.Push(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(streamed.Env) != 2 || streamed.Env[0] != "DOCKER_BUILDKIT=1" || streamed.Env[1] != "BUILDX_NO_DEFAULT_ATTESTATIONS=1" {
+		t.Fatalf("unexpected build env: %v", streamed.Env)
+	}
+}
+
 type recordingExecutor struct {
 	mu            sync.Mutex
 	contextErrors []error
@@ -463,6 +532,7 @@ type recordingExecutor struct {
 	captureResult string
 	captureFunc   func(remote.Command) (string, error)
 	runError      func(remote.Command) error
+	streamFunc    func(remote.Command) error
 }
 
 func (e *recordingExecutor) Run(ctx context.Context, _ string, cmd remote.Command) error {
@@ -490,7 +560,13 @@ func (e *recordingExecutor) Upload(context.Context, string, string, string, os.F
 func (e *recordingExecutor) Append(context.Context, string, string, string) error {
 	return nil
 }
-func (e *recordingExecutor) Stream(context.Context, string, remote.Command, io.Writer, io.Writer) error {
+func (e *recordingExecutor) Stream(_ context.Context, _ string, cmd remote.Command, _, _ io.Writer) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.commands = append(e.commands, cmd)
+	if e.streamFunc != nil {
+		return e.streamFunc(cmd)
+	}
 	return nil
 }
 func (e *recordingExecutor) Interactive(context.Context, string, remote.Command) error { return nil }

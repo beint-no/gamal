@@ -69,3 +69,34 @@ func TestSingleQuotedValuesAreLiteral(t *testing.T) {
 		t.Fatalf("single-quoted command expanded to %q", v)
 	}
 }
+
+func TestCRLFParsing(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "secrets")
+	body := "\r\nA=one\r\nB=\"two\"\r\nC='three'\r\nEMPTY=\r\n"
+	if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vals := s.Map()
+	for k, want := range map[string]string{"A": "one", "B": "two", "C": "three", "EMPTY": ""} {
+		if got := vals[k]; got != want {
+			t.Fatalf("%s = %q, want %q", k, got, want)
+		}
+	}
+}
+
+func TestExpandErrorReportsEntryLine(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "secrets")
+	if err := os.WriteFile(file, []byte("OK=1\nBAD=${UNTERMINATED\nNEXT=2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(file, "")
+	if err == nil || !strings.Contains(err.Error(), "line 2:") {
+		t.Fatalf("got %v, want line 2 error", err)
+	}
+}

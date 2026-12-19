@@ -677,3 +677,94 @@ func TestIncompleteHealthResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestBufferedResponseFailedHijackDoesNotSwallowError(t *testing.T) {
+	rr := httptest.NewRecorder()
+	rec := &recorder{ResponseWriter: rr}
+	buf := newBufferedResponse(rec, t.TempDir(), 1024, 0)
+	defer buf.release()
+
+	if _, _, err := buf.Hijack(); err != http.ErrNotSupported {
+		t.Fatalf("got hijack error %v, want %v", err, http.ErrNotSupported)
+	}
+	writeError(buf, http.StatusBadGateway, "")
+	if err := buf.send(); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if rr.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusBadGateway)
+	}
+	if !strings.Contains(rr.Body.String(), "502 Bad Gateway") {
+		t.Fatalf("body = %q", rr.Body.String())
+	}
+}
+
+func TestBufferedResponseStreamingContentTypeCaseAndParams(t *testing.T) {
+	rr := httptest.NewRecorder()
+	buf := newBufferedResponse(rr, t.TempDir(), 1024, 0)
+	defer buf.release()
+
+	buf.Header().Set("Content-Type", "Text/Event-Stream ; charset=utf-8")
+	buf.WriteHeader(http.StatusOK)
+	if !buf.streaming {
+		t.Fatal("expected streaming mode for case-variant text/event-stream with parameters")
+	}
+	if _, err := io.WriteString(buf, "data: hi\n\n"); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Body.String() != "data: hi\n\n" {
+		t.Fatalf("expected immediate write, got %q", rr.Body.String())
+	}
+}
+
+func TestServerStartClosesHTTPListenerOnFailure(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	busyPort := busy.Addr().(*net.TCPAddr).Port
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpPort := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	dir, err := os.MkdirTemp("/tmp", "gamal-proxy-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+
+	srv := NewServer(Config{
+		Bind:      "127.0.0.1",
+		HTTPPort:  httpPort,
+		HTTPSPort: busyPort,
+		DataDir:   dir,
+		LogOutput: io.Discard,
+	})
+	if err := srv.Start(); err == nil {
+		srv.Stop()
+		t.Fatal("expected Start to fail when HTTPS port is already bound")
+	}
+	rebound, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", httpPort))
+	if err != nil {
+		t.Fatalf("HTTP listener leaked after Start failure: %v", err)
+	}
+	rebound.Close()
+}
+
+func TestAccessLogHandlesEmptyAndMultipleHeaders(t *testing.T) {
+	headers := compileLoggedHeaders("req_", []string{"Cache-Control", "X-Multi", "X-Single"})
+	h := http.Header{
+		"X-Multi":  {"a", "b"},
+		"X-Single": {"only"},
+	}
+	got := string(appendHeaders(nil, headers, h))
+	want := `,"req_cache_control":"","req_x_multi":"a,b","req_x_single":"only"`
+	if got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

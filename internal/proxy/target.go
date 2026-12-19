@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"regexp"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,13 +32,13 @@ const (
 	idleConnTimeout   = 30 * time.Second
 	drainPollInterval = 5 * time.Millisecond
 	drainSettleTime   = time.Second
+	copyBufferSize    = 32 << 10
 )
 
 var (
-	errDraining      = errors.New("target is draining")
 	errNeverHealthy  = errors.New("target failed to become healthy within configured timeout")
 	targetPattern    = regexp.MustCompile(`^(\w[-_.\w+]+)(:\d+)?$`)
-	copyBufferPool   = &bufferPool{pool: sync.Pool{New: func() any { b := make([]byte, 32<<10); return &b }}}
+	copyBufferPool   = &bufferPool{pool: sync.Pool{New: func() any { return new([copyBufferSize]byte) }}}
 	errHealthTimeout = errors.New("request timed out")
 )
 
@@ -72,9 +73,11 @@ func (o *targetOptions) applyDefaults() {
 	if o.MaxMemoryBufferSize <= 0 {
 		o.MaxMemoryBufferSize = defaultMaxMemoryBufferSize
 	}
+	o.LogRequestHeaders = slices.Clone(o.LogRequestHeaders)
 	for i, h := range o.LogRequestHeaders {
 		o.LogRequestHeaders[i] = http.CanonicalHeaderKey(h)
 	}
+	o.LogResponseHeaders = slices.Clone(o.LogResponseHeaders)
 	for i, h := range o.LogResponseHeaders {
 		o.LogResponseHeaders[i] = http.CanonicalHeaderKey(h)
 	}
@@ -83,10 +86,12 @@ func (o *targetOptions) applyDefaults() {
 // target is one app container. Its transport owns every connection to the container, which is
 // how a drain that runs out of time can cut the requests still in flight.
 type target struct {
-	addr      string
-	opts      targetOptions
-	transport *http.Transport
-	proxy     *httputil.ReverseProxy
+	addr           string
+	opts           targetOptions
+	logReqHeaders  []loggedHeader
+	logRespHeaders []loggedHeader
+	transport      *http.Transport
+	proxy          *httputil.ReverseProxy
 
 	inflight atomic.Int64
 	draining atomic.Bool
@@ -102,10 +107,12 @@ func newTarget(addr string, opts targetOptions) (*target, error) {
 	}
 	opts.applyDefaults()
 	t := &target{
-		addr:     addr,
-		opts:     opts,
-		conns:    map[net.Conn]struct{}{},
-		upgrades: map[*context.CancelFunc]struct{}{},
+		addr:           addr,
+		opts:           opts,
+		logReqHeaders:  compileLoggedHeaders("req_", opts.LogRequestHeaders),
+		logRespHeaders: compileLoggedHeaders("resp_", opts.LogResponseHeaders),
+		conns:          map[net.Conn]struct{}{},
+		upgrades:       map[*context.CancelFunc]struct{}{},
 	}
 	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	t.transport = &http.Transport{
@@ -166,31 +173,36 @@ func (t *target) proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
 		// The client is gone and will not see this; the status is for the access log.
 		w.WriteHeader(statusClientClosedRequest)
+	case isDialError(err) && markUnreached(w):
+		// Nothing was sent; the server decides whether to try the service's target again,
+		// even if the unreachable old target is already draining for a replacement.
 	case t.draining.Load():
 		slog.Info("Request cancelled due to draining", "target", t.addr, "path", r.URL.Path)
 		writeError(w, http.StatusGatewayTimeout, "")
 	case isChunkedEncodingError(err):
 		slog.Info("Malformed request", "target", t.addr, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusBadRequest, "")
-	case isDialError(err) && markUnreached(r):
-		// Nothing was sent; the server decides whether to try the service's target again.
 	default:
 		slog.Error("Error while proxying", "target", t.addr, "path", r.URL.Path, "error", err)
 		writeError(w, http.StatusBadGateway, "")
 	}
 }
 
-// attempt records that a request never reached its target, which makes it safe to send again.
-type attempt struct{ unreached bool }
-
-type attemptKey struct{}
-
-func markUnreached(r *http.Request) bool {
-	a, ok := r.Context().Value(attemptKey{}).(*attempt)
-	if ok {
-		a.unreached = true
+func markUnreached(w http.ResponseWriter) bool {
+	for {
+		if rec, ok := w.(*recorder); ok {
+			if !rec.resendable {
+				return false
+			}
+			rec.unreached = true
+			return true
+		}
+		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return false
+		}
+		w = u.Unwrap()
 	}
-	return ok
 }
 
 func isDialError(err error) bool {
@@ -331,8 +343,12 @@ func (t *target) cancelUpgrades() {
 
 type bufferPool struct{ pool sync.Pool }
 
-func (p *bufferPool) Get() []byte  { return *p.pool.Get().(*[]byte) }
-func (p *bufferPool) Put(b []byte) { p.pool.Put(&b) }
+func (p *bufferPool) Get() []byte { return p.pool.Get().(*[copyBufferSize]byte)[:] }
+func (p *bufferPool) Put(b []byte) {
+	if cap(b) == copyBufferSize {
+		p.pool.Put((*[copyBufferSize]byte)(b[:copyBufferSize]))
+	}
+}
 
 func isTimeout(err error) bool {
 	var netErr net.Error
