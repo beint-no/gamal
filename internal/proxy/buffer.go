@@ -21,7 +21,7 @@ var (
 
 	// Response buffers are reused; ones that grew past this are left to the garbage collector.
 	maxPooledBuffer    = 128 << 10
-	responseBufferPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+	responseBufferPool = sync.Pool{New: func() any { return new(bufferedResponse) }}
 )
 
 // deadlineBody bounds how long a client may stall while sending a request body. Every read gets
@@ -97,7 +97,7 @@ func (b *bufferedBody) Close() error {
 	return nil
 }
 
-func bufferRequestBody(r *http.Request, maxMemory, maxBody int64) (*bufferedBody, error) {
+func bufferRequestBody(r *http.Request, spillDir string, maxMemory, maxBody int64) (*bufferedBody, error) {
 	if maxBody > 0 && r.ContentLength > maxBody {
 		return nil, errBodyTooLarge
 	}
@@ -117,7 +117,7 @@ func bufferRequestBody(r *http.Request, maxMemory, maxBody int64) (*bufferedBody
 	case io.EOF:
 	case nil:
 		// Memory is full; anything left goes to disk.
-		file, written, err := spill(src)
+		file, written, err := spill(spillDir, src)
 		if err != nil {
 			return nil, err
 		}
@@ -137,13 +137,9 @@ func bufferRequestBody(r *http.Request, maxMemory, maxBody int64) (*bufferedBody
 	return body, nil
 }
 
-// spillDir is where bodies too large for memory are buffered; empty means the system's
-// temporary directory.
-var spillDir string
-
 // spill copies src to a temporary file that is already unlinked, so it cannot outlive the
 // process, and rewinds it for reading.
-func spill(src io.Reader) (*os.File, int64, error) {
+func spill(spillDir string, src io.Reader) (*os.File, int64, error) {
 	file, err := os.CreateTemp(spillDir, "proxy-buffer-")
 	if err != nil {
 		return nil, 0, err
@@ -165,10 +161,11 @@ func spill(src io.Reader) (*os.File, int64, error) {
 // streams, interim responses and upgraded connections pass straight through.
 type bufferedResponse struct {
 	http.ResponseWriter
+	spillDir  string
 	maxMemory int64
 	maxBody   int64
 
-	mem         *bytes.Buffer
+	mem         bytes.Buffer
 	file        *os.File
 	size        int64
 	status      int
@@ -179,13 +176,13 @@ type bufferedResponse struct {
 	failed      error
 }
 
-func newBufferedResponse(w http.ResponseWriter, maxMemory, maxBody int64) *bufferedResponse {
-	return &bufferedResponse{
-		ResponseWriter: w,
-		maxMemory:      maxMemory,
-		maxBody:        maxBody,
-		mem:            responseBufferPool.Get().(*bytes.Buffer),
-	}
+func newBufferedResponse(w http.ResponseWriter, spillDir string, maxMemory, maxBody int64) *bufferedResponse {
+	b := responseBufferPool.Get().(*bufferedResponse)
+	b.ResponseWriter = w
+	b.spillDir = spillDir
+	b.maxMemory = maxMemory
+	b.maxBody = maxBody
+	return b
 }
 
 func (b *bufferedResponse) WriteHeader(status int) {
@@ -199,7 +196,7 @@ func (b *bufferedResponse) WriteHeader(status int) {
 	b.wroteHeader = true
 	b.status = status
 	contentType, _, _ := strings.Cut(b.Header().Get("Content-Type"), ";")
-	if contentType == "text/event-stream" {
+	if strings.EqualFold(strings.TrimSpace(contentType), "text/event-stream") {
 		b.streaming = true
 		b.ResponseWriter.WriteHeader(status)
 	}
@@ -231,7 +228,7 @@ func (b *bufferedResponse) Write(p []byte) (int, error) {
 		}
 		b.mem.Write(rest[:room])
 		rest = rest[room:]
-		file, err := os.CreateTemp(spillDir, "proxy-buffer-")
+		file, err := os.CreateTemp(b.spillDir, "proxy-buffer-")
 		if err != nil {
 			b.failed = err
 			return len(p), nil
@@ -258,8 +255,11 @@ func (b *bufferedResponse) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if !ok {
 		return nil, nil, http.ErrNotSupported
 	}
-	b.hijacked = true
-	return h.Hijack()
+	conn, rw, err := h.Hijack()
+	if err == nil {
+		b.hijacked = true
+	}
+	return conn, rw, err
 }
 
 func (b *bufferedResponse) Unwrap() http.ResponseWriter { return b.ResponseWriter }
@@ -299,14 +299,13 @@ func (b *bufferedResponse) send() error {
 func (b *bufferedResponse) release() {
 	if b.file != nil {
 		b.file.Close()
-		b.file = nil
 	}
-	if b.mem != nil {
-		if b.mem.Cap() <= maxPooledBuffer {
-			b.mem.Reset()
-			responseBufferPool.Put(b.mem)
-		}
-		b.mem = nil
+	if b.mem.Cap() <= maxPooledBuffer {
+		b.mem.Reset()
+		*b = bufferedResponse{mem: b.mem}
+		responseBufferPool.Put(b)
+	} else {
+		*b = bufferedResponse{}
 	}
 }
 

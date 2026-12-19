@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -71,11 +72,11 @@ func checkKeys(raw map[string]any) error {
 }
 
 func checkSection(path string, m map[string]any, allowed keys) error {
-	for _, k := range slices.Sorted(mapKeys(m)) {
+	for _, k := range slices.Sorted(maps.Keys(m)) {
 		child, ok := allowed[k]
 		if !ok {
 			return fmt.Errorf("unknown key %s in config; expected one of: %s",
-				strings.TrimPrefix(path+"/"+k, "/"), strings.Join(slices.Sorted(mapKeys(allowed)), ", "))
+				strings.TrimPrefix(path+"/"+k, "/"), strings.Join(slices.Sorted(maps.Keys(allowed)), ", "))
 		}
 		if sub, isMap := asMap(m[k]); isMap && child != nil {
 			if err := checkSection(path+"/"+k, sub, child); err != nil {
@@ -98,14 +99,4 @@ func checkEnv(path string, v any) error {
 		return nil
 	}
 	return checkSection(path, m, keys{"clear": nil, "secret": nil})
-}
-
-func mapKeys[V any](m map[string]V) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }

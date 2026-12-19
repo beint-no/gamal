@@ -177,7 +177,9 @@ func (e *Engine) waitHealthy(ctx context.Context, host string, role config.Role)
 func (e *Engine) dumpBootFailure(ctx context.Context, host string, role config.Role) {
 	logs, _ := e.captureIgnore(ctx, host, docker.Logs(role.ContainerName(e.Cfg, e.Cfg.Version), true, "", 80, false))
 	if logs != "" {
+		e.outMu.Lock()
 		fmt.Fprintln(e.Opt.Err, logs)
+		e.outMu.Unlock()
 	}
 }
 
@@ -321,6 +323,9 @@ func (e *Engine) AppLogs(ctx context.Context, since string, lines int, grep, con
 	}
 	target := containerID
 	if target == "" {
+		if role == nil {
+			return fmt.Errorf("no primary role")
+		}
 		ver, _ := e.currentVersion(ctx, host, *role)
 		if ver != "" {
 			target = role.ContainerName(e.Cfg, ver)
@@ -417,7 +422,9 @@ func (e *Engine) AppExec(ctx context.Context, cmd []string, interactive, reuse, 
 				if err != nil {
 					return err
 				}
+				e.outMu.Lock()
 				fmt.Fprintf(e.Opt.Out, "App Host: %s\n%s\n", host, out)
+				e.outMu.Unlock()
 			}
 			return nil
 		})
@@ -430,7 +437,9 @@ func (e *Engine) AppExec(ctx context.Context, cmd []string, interactive, reuse, 
 			if err != nil {
 				return err
 			}
+			e.outMu.Lock()
 			fmt.Fprintf(e.Opt.Out, "App Host: %s\n%s\n", host, out)
+			e.outMu.Unlock()
 		}
 		return nil
 	})

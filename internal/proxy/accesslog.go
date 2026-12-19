@@ -12,11 +12,15 @@ import (
 	"unicode/utf8"
 )
 
+const maxPooledLogBuffer = 64 << 10
+
 // recorder notes what was sent to the client, for the access log.
 type recorder struct {
 	http.ResponseWriter
-	status int
-	bytes  int64
+	status     int
+	bytes      int64
+	resendable bool
+	unreached  bool
 }
 
 func (r *recorder) WriteHeader(status int) {
@@ -73,12 +77,46 @@ func newAccessLog(out io.Writer, httpPort, httpsPort int) *accessLog {
 	}
 }
 
+type loggedHeader struct {
+	name      string
+	keyPrefix string
+}
+
+func compileLoggedHeaders(prefix string, names []string) []loggedHeader {
+	if len(names) == 0 {
+		return nil
+	}
+	out := make([]loggedHeader, len(names))
+	for i, name := range names {
+		var b strings.Builder
+		b.Grow(len(prefix) + len(name) + 4)
+		b.WriteString(`,"`)
+		b.WriteString(prefix)
+		for j := range len(name) {
+			c := name[j]
+			switch {
+			case c == '-':
+				c = '_'
+			case 'A' <= c && c <= 'Z':
+				c += 'a' - 'A'
+			}
+			if c == '"' || c == '\\' || c < 0x20 {
+				c = '_'
+			}
+			b.WriteByte(c)
+		}
+		b.WriteString(`":`)
+		out[i] = loggedHeader{name: name, keyPrefix: b.String()}
+	}
+	return out
+}
+
 type requestLog struct {
 	service string
 	target  string
 	// Set once the request reaches a target.
-	requestHeaders  []string
-	responseHeaders []string
+	requestHeaders  []loggedHeader
+	responseHeaders []loggedHeader
 }
 
 func (l *accessLog) log(start time.Time, r *http.Request, rec *recorder, info *requestLog) {
@@ -145,36 +183,26 @@ func (l *accessLog) log(start time.Time, r *http.Request, rec *recorder, info *r
 	b = append(b, scheme...)
 	b = append(b, `","query":`...)
 	b = appendJSONString(b, r.URL.RawQuery)
-	b = appendHeaders(b, "req_", info.requestHeaders, r.Header)
-	b = appendHeaders(b, "resp_", info.responseHeaders, responseHeader)
+	b = appendHeaders(b, info.requestHeaders, r.Header)
+	b = appendHeaders(b, info.responseHeaders, responseHeader)
 	b = append(b, "}\n"...)
 	_, _ = l.out.Write(b)
-	*bp = b
-	l.pool.Put(bp)
+	if cap(b) <= maxPooledLogBuffer {
+		*bp = b
+		l.pool.Put(bp)
+	}
 }
 
-func appendHeaders(b []byte, prefix string, names []string, header http.Header) []byte {
-	for _, name := range names {
-		b = append(b, `,"`...)
-		b = append(b, prefix...)
-		for i := 0; i < len(name); i++ {
-			c := name[i]
-			switch {
-			case c == '-':
-				c = '_'
-			case 'A' <= c && c <= 'Z':
-				c += 'a' - 'A'
-			}
-			if c == '"' || c == '\\' || c < 0x20 {
-				c = '_'
-			}
-			b = append(b, c)
-		}
-		b = append(b, `":`...)
-		values := header[name]
-		if len(values) == 1 {
+func appendHeaders(b []byte, headers []loggedHeader, header http.Header) []byte {
+	for _, h := range headers {
+		b = append(b, h.keyPrefix...)
+		values := header[h.name]
+		switch len(values) {
+		case 0:
+			b = append(b, `""`...)
+		case 1:
 			b = appendJSONString(b, values[0])
-		} else {
+		default:
 			b = appendJSONString(b, strings.Join(values, ","))
 		}
 	}

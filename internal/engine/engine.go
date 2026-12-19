@@ -49,6 +49,7 @@ type Engine struct {
 	performer      string
 	lockUserOnce   sync.Once
 	lockUserName   string
+	outMu          sync.Mutex
 }
 
 func New(cfg *config.Config, opt Options) (*Engine, error) {
@@ -83,6 +84,8 @@ func (e *Engine) Step(format string, args ...any) {
 	if e.Opt.Quiet {
 		return
 	}
+	e.outMu.Lock()
+	defer e.outMu.Unlock()
 	fmt.Fprintln(e.Opt.Err, color.Magenta(fmt.Sprintf(format, args...)))
 }
 
@@ -90,6 +93,8 @@ func (e *Engine) Info(format string, args ...any) {
 	if e.Opt.Quiet {
 		return
 	}
+	e.outMu.Lock()
+	defer e.outMu.Unlock()
 	fmt.Fprintf(e.Opt.Err, "  "+format+"\n", args...)
 }
 
@@ -98,6 +103,8 @@ func (e *Engine) Hostf(host, format string, args ...any) {
 		return
 	}
 	msg := fmt.Sprintf(format, args...)
+	e.outMu.Lock()
+	defer e.outMu.Unlock()
 	fmt.Fprintf(e.Opt.Err, color.Dim("  [%s] %s\n"), host, msg)
 }
 
@@ -234,10 +241,8 @@ func (e *Engine) acquireLockWait(ctx context.Context) error {
 			return fmt.Errorf("timed out waiting for deploy lock")
 		}
 		e.Info("Retrying in %s (%s remaining)...", e.Opt.LockWaitInterval, remain.Round(time.Second))
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(min(e.Opt.LockWaitInterval, remain)):
+		if err := sleepContext(ctx, min(e.Opt.LockWaitInterval, remain)); err != nil {
+			return err
 		}
 	}
 }
@@ -332,6 +337,8 @@ func (e *Engine) Finished() {
 	if e.Opt.Quiet {
 		return
 	}
+	e.outMu.Lock()
+	defer e.outMu.Unlock()
 	fmt.Fprintf(e.Opt.Err, "  Finished all in %.1f seconds\n", time.Since(e.started).Seconds())
 }
 
@@ -339,6 +346,8 @@ func (e *Engine) PrintBanner() {
 	if e.Opt.Quiet {
 		return
 	}
+	e.outMu.Lock()
+	defer e.outMu.Unlock()
 	fmt.Fprintf(e.Opt.Err, "%s %s  %s\n", color.Bold("gamal"), version.Version, color.Dim(version.Runtime()))
 }
 

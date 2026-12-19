@@ -302,10 +302,6 @@ func RemoveProxy() []string {
 	return []string{"docker", "container", "rm", config.ProxyContainerName}
 }
 
-func Mkdir(p string) []string {
-	return []string{"mkdir", "-p", p}
-}
-
 func Rm(p string) []string {
 	return []string{"rm", "-r", p}
 }
