@@ -24,6 +24,9 @@ kept Kamal's names on the host.
 - **0.5.2** stops counting aborted responses as requests in flight and requires
   health checks to return a complete 2xx response before switching traffic.
   The CLI reports the same release for Go and Make builds.
+- **0.5.3** cuts proxy hot-path allocations, fixes dial-retry vs draining
+  ordering, failed hijack/SSE buffering edge cases, listener/file leaks, and
+  concurrent engine output races.
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal
