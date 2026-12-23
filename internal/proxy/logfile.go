@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,7 +19,8 @@ const (
 
 // dayLog appends log lines to one file per UTC day, <dir>/2026-12-06.jsonl, and deletes files
 // older than the retention. The files live on the host, so the log outlives the container.
-// Writes are buffered and reach the file within a second.
+// Writes are buffered and reach the file within a second. Lines that cannot be written, as on a
+// full disk, stay in the buffer until it is full and are tried again.
 type dayLog struct {
 	dir        string
 	retainDays int
@@ -29,7 +29,7 @@ type dayLog struct {
 	mu   sync.Mutex
 	day  int64
 	file *os.File
-	buf  *bufio.Writer
+	buf  []byte
 	stop chan struct{}
 	done chan struct{}
 }
@@ -59,7 +59,23 @@ func (l *dayLog) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	return l.buf.Write(p)
+	if len(l.buf)+len(p) > logBufferSize {
+		if err := l.flush(); err != nil {
+			return 0, err
+		}
+	}
+	l.buf = append(l.buf, p...)
+	return len(p), nil
+}
+
+// flush writes the buffer to the file and keeps what the file did not take. Callers hold l.mu.
+func (l *dayLog) flush() error {
+	if len(l.buf) == 0 {
+		return nil
+	}
+	n, err := l.file.Write(l.buf)
+	l.buf = append(l.buf[:0], l.buf[n:]...)
+	return err
 }
 
 // rotate opens the file for now's day. Callers hold l.mu.
@@ -70,15 +86,10 @@ func (l *dayLog) rotate(now time.Time) error {
 		return err
 	}
 	if l.file != nil {
-		_ = l.buf.Flush()
+		_ = l.flush()
 		_ = l.file.Close()
 	}
 	l.file, l.day = file, now.Unix()/secondsPerDay
-	if l.buf == nil {
-		l.buf = bufio.NewWriterSize(file, logBufferSize)
-	} else {
-		l.buf.Reset(file)
-	}
 	l.expire(now)
 	return nil
 }
@@ -112,7 +123,7 @@ func (l *dayLog) flushLoop() {
 		select {
 		case <-ticker.C:
 			l.mu.Lock()
-			_ = l.buf.Flush()
+			_ = l.flush()
 			l.mu.Unlock()
 		case <-l.stop:
 			return
@@ -125,7 +136,7 @@ func (l *dayLog) Close() error {
 	<-l.done
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	err := l.buf.Flush()
+	err := l.flush()
 	if closeErr := l.file.Close(); err == nil {
 		err = closeErr
 	}

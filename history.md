@@ -27,6 +27,12 @@ kept Kamal's names on the host.
 - **0.5.3** cuts proxy hot-path allocations, fixes dial-retry vs draining
   ordering, failed hijack/SSE buffering edge cases, listener/file leaks, and
   concurrent engine output races.
+- **0.5.4** stops the new container of an interrupted deploy, so that the next
+  deploy does not take the serving one for stale. Configuration values of the
+  wrong kind are errors, a role's `proxy` section can override every setting,
+  and `env` numbers and dates are passed as written. The proxy keeps logging
+  after a failed write, closes WebSockets that arrive during a drain and syncs
+  its state file to disk.
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal

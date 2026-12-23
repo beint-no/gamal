@@ -102,14 +102,36 @@ func loadYAML(path string) (map[string]any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read configuration %s: %w", path, err)
 	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	keepText(&doc)
 	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
+	if err := doc.Decode(&raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if raw == nil {
 		raw = map[string]any{}
 	}
 	return raw, nil
+}
+
+// keepText makes a string of every number or date that YAML would not give back as written, so a
+// container gets 1.10, 0123 or 2026-01-02 rather than 1.1, 83 or a timestamp.
+func keepText(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode {
+		switch n.ShortTag() {
+		case "!!int", "!!float", "!!timestamp":
+			var v any
+			if err := n.Decode(&v); err == nil && Stringify(v) != n.Value {
+				n.Tag = "!!str"
+			}
+		}
+	}
+	for _, child := range n.Content {
+		keepText(child)
+	}
 }
 
 func deepMerge(base, over map[string]any) map[string]any {

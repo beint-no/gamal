@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -207,5 +208,25 @@ func TestProxyRunKeepsStateAndLogsOnTheHost(t *testing.T) {
 		`--volume "$PWD"/.gamal/proxy/data:/data --volume "$PWD"/gamal-proxy-logs:/var/log/gamal-proxy`
 	if got := ProxyRun(cfg); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestFractionalSecondsAndNetworkLists(t *testing.T) {
+	interval := 500 * time.Millisecond
+	cfg := &config.Config{Service: "app", Network: "gamal", DeployTimeout: 90 * time.Second, Roles: []config.Role{{
+		Name: "web", Proxy: &config.Proxy{Enabled: true, AppPort: 80, HealthInterval: &interval},
+		Options: map[string]any{"network": []any{"mail", "gamal", "ads"}},
+	}}}
+	command := strings.Join(ProxyDeploy(cfg, cfg.Roles[0], "id"), " ")
+	for _, want := range []string{"--health-check-interval=0.5s", "--deploy-timeout=90s"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("missing %s in %s", want, command)
+		}
+	}
+	if got := ExtraNetworks(cfg); !slices.Equal(got, []string{"ads", "mail"}) {
+		t.Errorf("networks %v", got)
+	}
+	if stopped := strings.Join(ListStoppedIDs(cfg), " "); !strings.Contains(stopped, "label=destination= ") {
+		t.Errorf("retention spans destinations: %s", stopped)
 	}
 }

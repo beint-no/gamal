@@ -768,3 +768,52 @@ func TestAccessLogHandlesEmptyAndMultipleHeaders(t *testing.T) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+func TestDayLogKeepsLinesWhileTheFileCannotBeWritten(t *testing.T) {
+	log, err := openDayLog(t.TempDir(), 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.mu.Lock()
+	working := log.file
+	log.file, _ = os.Open(working.Name()) // read-only: every write fails, as on a full disk
+	log.mu.Unlock()
+	io.WriteString(log, "during\n")
+	log.mu.Lock()
+	if err := log.flush(); err == nil {
+		t.Error("writing to a read-only file succeeded")
+	}
+	log.file.Close()
+	log.file = working
+	log.mu.Unlock()
+	io.WriteString(log, "after\n")
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(working.Name()); string(data) != "during\nafter\n" {
+		t.Errorf("log %q", data)
+	}
+}
+
+func TestDrainCancelsAnUpgradeThatArrivesDuringIt(t *testing.T) {
+	target, err := newTarget("app:80", targetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.inflight.Add(1)
+	drained := make(chan struct{})
+	go func() { target.drain(time.Minute); close(drained) }()
+	for !target.draining.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	target.addUpgrade(&cancel)
+	select {
+	case <-ctx.Done():
+		target.release()
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upgraded connection was left open")
+	}
+	<-drained
+}

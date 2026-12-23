@@ -87,7 +87,8 @@ func (r *Router) restoreState() {
 	slog.Info("Restored saved state", "path", r.statePath, "services", len(r.services))
 }
 
-// saveState writes the state file, replacing it atomically. Callers hold r.mu.
+// saveState writes the state file, replacing it atomically. The new file reaches the disk before
+// it takes the name, so a power loss leaves one whole version. Callers hold r.mu.
 func (r *Router) saveState() {
 	saved := make([]savedService, 0, len(r.services))
 	for _, svc := range r.services {
@@ -112,7 +113,7 @@ func (r *Router) saveState() {
 	if err == nil {
 		tmp := r.statePath + ".tmp"
 		if err = os.MkdirAll(filepath.Dir(r.statePath), 0o700); err == nil {
-			if err = os.WriteFile(tmp, append(data, '\n'), 0o600); err == nil {
+			if err = writeSynced(tmp, append(data, '\n')); err == nil {
 				err = os.Rename(tmp, r.statePath)
 			}
 		}
@@ -120,4 +121,19 @@ func (r *Router) saveState() {
 	if err != nil {
 		slog.Error("Unable to save state", "error", err, "path", r.statePath)
 	}
+}
+
+func writeSynced(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }

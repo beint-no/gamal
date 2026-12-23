@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -72,7 +73,14 @@ func parse(raw map[string]any) (*Config, error) {
 	}
 	parseBuilder(c, raw["builder"])
 	parseSSH(c, raw["ssh"])
-	if err := parseProxy(&c.Proxy, raw["proxy"], true); err != nil {
+	c.Proxy = Proxy{
+		Enabled:         true,
+		AppPort:         DefaultHTTPPort,
+		BufferRequests:  true,
+		BufferResponses: true,
+		LogRequestHdrs:  strings.Split(DefaultLogReqHdrs, ","),
+	}
+	if err := parseProxy(&c.Proxy, raw["proxy"]); err != nil {
 		return nil, err
 	}
 	parseEnv(&c.Env, raw["env"])
@@ -182,27 +190,14 @@ func parseSSH(c *Config, v any) {
 	c.SSH.ForwardAgent = boolVal(m["forward_agent"], false)
 }
 
-func parseProxy(dst *Proxy, v any, primary bool) error {
+// parseProxy sets what v gives and leaves the rest of dst alone, so a role's proxy section
+// overrides single settings of the shared one.
+func parseProxy(dst *Proxy, v any) error {
 	if v == nil {
-		if primary {
-			dst.Enabled = true
-			dst.AppPort = DefaultHTTPPort
-			dst.BufferRequests = true
-			dst.BufferResponses = true
-			dst.LogRequestHdrs = strings.Split(DefaultLogReqHdrs, ",")
-		}
 		return nil
 	}
 	if b, ok := v.(bool); ok {
-		if !b {
-			dst.Enabled = false
-			return nil
-		}
-		dst.Enabled = true
-		dst.AppPort = DefaultHTTPPort
-		dst.BufferRequests = true
-		dst.BufferResponses = true
-		dst.LogRequestHdrs = strings.Split(DefaultLogReqHdrs, ",")
+		dst.Enabled = b
 		return nil
 	}
 	m, ok := asMap(v)
@@ -210,7 +205,7 @@ func parseProxy(dst *Proxy, v any, primary bool) error {
 		return fmt.Errorf("proxy: should be a hash")
 	}
 	dst.Enabled = true
-	dst.AppPort = intVal(m["app_port"], DefaultHTTPPort)
+	dst.AppPort = intVal(m["app_port"], dst.AppPort)
 	if _, ok := m["ssl"]; ok {
 		ssl, isBool := m["ssl"].(bool)
 		if !isBool {
@@ -228,38 +223,39 @@ func parseProxy(dst *Proxy, v any, primary bool) error {
 		dst.Hosts = hs
 	}
 	if hc, ok := asMap(m["healthcheck"]); ok {
-		dst.HealthPath = Stringify(hc["path"])
-		if _, ok := hc["interval"]; ok {
+		if path := Stringify(hc["path"]); path != "" {
+			dst.HealthPath = path
+		}
+		if hc["interval"] != nil {
 			dst.HealthInterval = durationPtr(hc["interval"])
 		}
-		if _, ok := hc["timeout"]; ok {
+		if hc["timeout"] != nil {
 			dst.HealthTimeout = durationPtr(hc["timeout"])
 		}
 	}
-	if _, ok := m["response_timeout"]; ok {
+	if m["response_timeout"] != nil {
 		dst.ResponseTimeout = durationPtr(m["response_timeout"])
 	}
-	dst.BufferRequests = true
-	dst.BufferResponses = true
 	if buf, ok := asMap(m["buffering"]); ok {
-		dst.BufferRequests = boolVal(buf["requests"], true)
-		dst.BufferResponses = boolVal(buf["responses"], true)
-		dst.BufferMemory = Stringify(buf["memory"])
-		dst.MaxRequestBody = Stringify(buf["max_request_body"])
-		dst.MaxResponseBody = Stringify(buf["max_response_body"])
+		dst.BufferRequests = boolVal(buf["requests"], dst.BufferRequests)
+		dst.BufferResponses = boolVal(buf["responses"], dst.BufferResponses)
+		dst.BufferMemory = cmp.Or(Stringify(buf["memory"]), dst.BufferMemory)
+		dst.MaxRequestBody = cmp.Or(Stringify(buf["max_request_body"]), dst.MaxRequestBody)
+		dst.MaxResponseBody = cmp.Or(Stringify(buf["max_response_body"]), dst.MaxResponseBody)
 	}
-	if _, ok := m["forward_headers"]; ok {
+	if m["forward_headers"] != nil {
 		dst.ForwardHeaders = new(boolVal(m["forward_headers"], false))
 	}
-	if _, ok := m["ssl_redirect"]; ok {
+	if m["ssl_redirect"] != nil {
 		dst.SSLRedirect = new(boolVal(m["ssl_redirect"], true))
 	}
-	dst.LogRequestHdrs = strings.Split(DefaultLogReqHdrs, ",")
 	if log, ok := asMap(m["logging"]); ok {
 		if h := asStringSlice(log["request_headers"]); len(h) > 0 {
 			dst.LogRequestHdrs = h
 		}
-		dst.LogResponseHdrs = asStringSlice(log["response_headers"])
+		if h := asStringSlice(log["response_headers"]); len(h) > 0 {
+			dst.LogResponseHdrs = h
+		}
 	}
 	return nil
 }
@@ -416,15 +412,13 @@ func newRole(c *Config, name string, hosts []string, spec map[string]any) (Role,
 		r.Labels = asStringMap(v)
 	}
 	if v, ok := spec["proxy"]; ok {
-		var p Proxy
-		if err := parseProxy(&p, v, false); err != nil {
+		p := c.Proxy
+		if err := parseProxy(&p, v); err != nil {
 			return Role{}, err
 		}
-		if !p.Enabled {
-			r.Proxy = nil
-		} else {
-			merged := mergeProxy(c.Proxy, p)
-			r.Proxy = &merged
+		r.Proxy = nil
+		if v != nil && p.Enabled {
+			r.Proxy = &p
 		}
 	}
 	return r, nil
@@ -444,40 +438,6 @@ func mergeEnv(a, b Env) Env {
 		secrets = append(secrets, s)
 	}
 	return Env{Clear: clear, Secrets: secrets}
-}
-
-func mergeProxy(base, over Proxy) Proxy {
-	out := base
-	if !over.Enabled {
-		out.Enabled = false
-		return out
-	}
-	out.Enabled = true
-	if over.SSL {
-		out.SSL = true
-	}
-	if len(over.Hosts) > 0 {
-		out.Hosts = over.Hosts
-	}
-	if over.AppPort != 0 && over.AppPort != DefaultHTTPPort {
-		out.AppPort = over.AppPort
-	}
-	if over.HealthPath != "" {
-		out.HealthPath = over.HealthPath
-	}
-	if over.HealthInterval != nil {
-		out.HealthInterval = over.HealthInterval
-	}
-	if over.HealthTimeout != nil {
-		out.HealthTimeout = over.HealthTimeout
-	}
-	if over.ResponseTimeout != nil {
-		out.ResponseTimeout = over.ResponseTimeout
-	}
-	if over.ForwardHeaders != nil {
-		out.ForwardHeaders = over.ForwardHeaders
-	}
-	return out
 }
 
 func splitComma(s string) []string {

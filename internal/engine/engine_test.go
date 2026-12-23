@@ -572,3 +572,58 @@ func (e *recordingExecutor) Stream(_ context.Context, _ string, cmd remote.Comma
 func (e *recordingExecutor) Interactive(context.Context, string, remote.Command) error { return nil }
 func (e *recordingExecutor) IsLocal(string) bool                                       { return true }
 func (e *recordingExecutor) Close() error                                              { return nil }
+
+func TestInterruptedBootStopsTheNewContainerUnlessItServes(t *testing.T) {
+	const id = "abcdef012345"
+	for name, tc := range map[string]struct {
+		routes string
+		stops  bool
+	}{
+		"proxy still on the old container": {`{"app-web":{"target":"999999999999:8080"}}`, true},
+		"proxy already switched":           {`{"app-web":{"target":"` + id + `:8080"}}`, false},
+		"service not in the proxy yet":     {`{}`, true},
+		"proxy gives no answer":            {``, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			exec := &recordingExecutor{}
+			exec.captureFunc = func(cmd remote.Command) (string, error) {
+				switch line := strings.Join(cmd.Argv, " "); {
+				case strings.HasPrefix(line, "docker run"), strings.HasPrefix(line, "docker container ls"):
+					return id, nil
+				case strings.HasSuffix(line, "proxyd list --json"):
+					return tc.routes, nil
+				}
+				return "", nil
+			}
+			exec.runError = func(cmd remote.Command) error {
+				if strings.Contains(strings.Join(cmd.Argv, " "), "proxyd deploy") {
+					cancel()
+					return context.Canceled
+				}
+				return nil
+			}
+			e := &Engine{
+				Cfg: &config.Config{
+					Service: "app", Version: "v2", RunDirectory: ".gamal", Network: "gamal", PrimaryRole: "web",
+					Roles: []config.Role{{Name: "web", Hosts: []string{"local"}, Proxy: &config.Proxy{Enabled: true, AppPort: 8080}}},
+				},
+				Exec: exec,
+				Opt:  Options{Out: io.Discard, Err: io.Discard},
+			}
+			if err := e.bootRole(ctx, "local", e.Cfg.Roles[0]); !errors.Is(err, context.Canceled) {
+				t.Fatalf("boot error %v", err)
+			}
+			stopped := false
+			for _, cmd := range exec.commands {
+				stopped = stopped || strings.Join(cmd.Argv, " ") == "docker stop app-web-v2"
+			}
+			if stopped != tc.stops {
+				t.Fatalf("stopped the new container: %v, want %v", stopped, tc.stops)
+			}
+			if last := exec.contextErrors[len(exec.contextErrors)-1]; tc.stops && last != nil {
+				t.Fatalf("stopped with a cancelled context: %v", last)
+			}
+		})
+	}
+}

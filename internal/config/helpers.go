@@ -77,31 +77,23 @@ func asStringSlice(v any) []string {
 }
 
 func durationSeconds(v any, def time.Duration) time.Duration {
-	if v == nil {
-		return def
-	}
-	switch t := v.(type) {
-	case int:
-		return time.Duration(t) * time.Second
-	case int64:
-		return time.Duration(t) * time.Second
-	case uint64:
-		return time.Duration(t) * time.Second
-	case float64:
-		return time.Duration(t * float64(time.Second))
-	case string:
-		if t == "" {
-			return def
-		}
-		if n, err := strconv.Atoi(t); err == nil {
-			return time.Duration(n) * time.Second
-		}
-		d, err := time.ParseDuration(t)
-		if err == nil {
-			return d
-		}
+	if d, ok := parseDuration(v); ok {
+		return d
 	}
 	return def
+}
+
+// parseDuration reads a number of seconds or a Go duration such as 1m30s.
+func parseDuration(v any) (time.Duration, bool) {
+	if !isScalar(v) {
+		return 0, false
+	}
+	s := Stringify(v)
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		d, err = time.ParseDuration(s + "s")
+	}
+	return d, err == nil
 }
 
 func durationPtr(v any) *time.Duration {
@@ -112,41 +104,36 @@ func durationPtr(v any) *time.Duration {
 }
 
 func boolVal(v any, def bool) bool {
-	if v == nil {
-		return def
-	}
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		b, err := strconv.ParseBool(t)
-		if err == nil {
-			return b
-		}
+	if b, ok := parseBool(v); ok {
+		return b
 	}
 	return def
 }
 
-func intVal(v any, def int) int {
-	if v == nil {
-		return def
-	}
+func parseBool(v any) (bool, bool) {
 	switch t := v.(type) {
-	case int:
-		return t
-	case int64:
-		return int(t)
-	case uint64:
-		return int(t)
-	case float64:
-		return int(t)
+	case bool:
+		return t, true
 	case string:
-		n, err := strconv.Atoi(t)
-		if err == nil {
-			return n
-		}
+		b, err := strconv.ParseBool(t)
+		return b, err == nil
+	}
+	return false, false
+}
+
+func intVal(v any, def int) int {
+	if n, ok := parseInt(v); ok {
+		return n
 	}
 	return def
+}
+
+func parseInt(v any) (int, bool) {
+	if !isScalar(v) {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(Stringify(v), 0, 0)
+	return int(n), err == nil
 }
 
 func globAny(filters []string, value string) bool {

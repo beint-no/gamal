@@ -158,16 +158,21 @@ func (m *Manager) Upload(ctx context.Context, host, dest, contents string, mode 
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return err
 		}
+		// WriteFile only applies mode when creating a file. Secret files may
+		// already exist with broader permissions from an older deployment.
+		if err := os.Chmod(p, mode); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 		if err := os.WriteFile(p, []byte(contents), mode); err != nil {
 			return err
 		}
-		// WriteFile only applies mode when creating a file. Secret files may
-		// already exist with broader permissions from an older deployment.
 		return os.Chmod(p, mode)
 	}
 	dir := filepath.Dir(dest)
-	script := fmt.Sprintf("mkdir -p %s && cat > %s && chmod %o %s",
-		shell.Quote(dir), shell.Quote(dest), mode, shell.Quote(dest))
+	// Contents may be secret: create the file private, and make an existing one so before writing.
+	quoted := shell.Quote(dest)
+	script := fmt.Sprintf("mkdir -p %s && (umask 077 && : >> %s && chmod 600 %s && cat > %s) && chmod %o %s",
+		shell.Quote(dir), quoted, quoted, quoted, mode, quoted)
 	return m.Run(ctx, host, Command{Script: script, Stdin: strings.NewReader(contents)})
 }
 

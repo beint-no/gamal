@@ -20,7 +20,7 @@ import (
 	"github.com/beint-no/gamal/internal/version"
 )
 
-const lockReleaseTimeout = 30 * time.Second
+const cleanupTimeout = 30 * time.Second
 
 type Options struct {
 	SkipHooks        bool
@@ -190,7 +190,7 @@ func (e *Engine) withLock(ctx context.Context, fn func() error) (err error) {
 	}
 	e.holding = true
 	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockReleaseTimeout)
+		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		if releaseErr := e.releaseLock(releaseCtx); releaseErr != nil {
 			if err == nil {
