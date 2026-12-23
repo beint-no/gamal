@@ -100,3 +100,13 @@ func TestExpandErrorReportsEntryLine(t *testing.T) {
 		t.Fatalf("got %v, want line 2 error", err)
 	}
 }
+
+func TestVariableNamesAreASCII(t *testing.T) {
+	got := map[string]string{}
+	if err := parse("A=x\nB=\"pa$ærlig-$A\"\n", got); err != nil {
+		t.Fatal(err)
+	}
+	if got["B"] != "pa$ærlig-x" {
+		t.Errorf("B=%q", got["B"])
+	}
+}

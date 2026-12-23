@@ -74,8 +74,11 @@ network shared by the proxy and the apps, `gamal` by default). A destination
 overlay `config/deploy.<destination>.yml` is merged over the base file with
 `-d <destination>`, which also reads `.gamal/secrets.<destination>`.
 
-A key gamal does not know is an error, so a misspelt setting cannot be silently
-ignored. Only `service` and `servers` are required: `image` defaults to the
+A key gamal does not know is an error, and so is a value of the wrong kind, so
+a misspelt setting cannot be silently ignored. Durations are seconds (`90`,
+`0.5`) or `1m30s`; switches are `true` or `false`. Numbers and dates in `env`
+reach the container as written. A role's `proxy` section overrides single
+settings of the top-level one. Only `service` and `servers` are required: `image` defaults to the
 service name, and a `registry` (`server`, `username`, `password`) is needed
 only to deploy to hosts other than the one gamal runs on.
 
@@ -136,7 +139,8 @@ waits for its health check, switches traffic, and lets the old container
 finish its requests. A request whose target cannot be reached, because its
 container is restarting or was replaced outside a deploy, is tried again for
 up to five seconds before it fails, as long as it has no body or its body was
-buffered in memory. Each service has one target; there are no path
+buffered in memory. An interrupted deploy stops the container it started,
+unless traffic already goes to it. Each service has one target; there are no path
 prefixes, rollouts, custom certificates, HTTP/3 or metrics.
 
 The proxy is the gamal binary itself, run as `gamal proxyd` in the

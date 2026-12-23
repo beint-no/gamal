@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"unicode"
 )
 
 // Store is a dotenv-style secrets file, loaded once.
@@ -229,8 +228,8 @@ func expand(v string, file map[string]string) (string, error) {
 		}
 		j := i + 1
 		for j < len(v) {
-			r := rune(v[j])
-			if !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_') {
+			c := v[j]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
 				break
 			}
 			j++

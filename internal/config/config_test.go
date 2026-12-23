@@ -1,9 +1,11 @@
 package config_test
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -514,5 +516,87 @@ func TestUnknownKeysAreRejectedAndTheRegistryIsOptional(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %s", yml, err, want)
 		}
+	}
+}
+
+func TestValuesOfTheWrongKindAreRejected(t *testing.T) {
+	for yml, want := range map[string]string{
+		"deploy_timeout: 3min":                      "deploy_timeout: should be seconds or a duration",
+		"retain_containers: many":                   "retain_containers: should be a whole number",
+		"builder: docker":                           "builder: should be a mapping",
+		"proxy: {forward_headers: yes}":             "proxy/forward_headers: should be true or false",
+		"proxy: {buffering: {requests: no}}":        "proxy/buffering/requests: should be true or false",
+		"proxy: {healthcheck: /up}":                 "proxy/healthcheck: should be a mapping",
+		"proxy: {response_timeout: 90x}":            "proxy/response_timeout: should be seconds or a duration",
+		"env: {LIST: [a, b]}":                       "env: should be a mapping of names to values",
+		"env: {clear: {LIST: [a, b]}, secret: KEY}": "env/clear: should be a mapping of names to values",
+		"env: [KEY]":                                "env: should be a mapping of names to values",
+	} {
+		dir := t.TempDir()
+		write(t, dir, "config/deploy.yml", "service: shop\nservers: [127.0.0.1]\n"+yml+"\n")
+		_, err := config.Load(config.LoadOptions{Root: dir, Version: "v1", SkipSecrets: true})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %s", yml, err, want)
+		}
+	}
+}
+
+func TestEnvValuesReachTheContainerAsWritten(t *testing.T) {
+	cfg := loadFixture(t, `
+service: shop
+servers: [127.0.0.1]
+deploy_timeout: 1.50
+drain_timeout: 1m30s
+env: {DATE: 2026-01-02, VERSION: 1.10, CODE: 0123, BIG: 1384972375796519, PORT: 8080, ON: true, QUOTED: "007", EMPTY: }
+`, "")
+	want := map[string]string{
+		"DATE": "2026-01-02", "VERSION": "1.10", "CODE": "0123", "BIG": "1384972375796519",
+		"PORT": "8080", "ON": "true", "QUOTED": "007", "EMPTY": "",
+	}
+	if !maps.Equal(cfg.Env.Clear, want) {
+		t.Errorf("env %v, want %v", cfg.Env.Clear, want)
+	}
+	if cfg.DeployTimeout != 1500*time.Millisecond || cfg.DrainTimeout != 90*time.Second {
+		t.Errorf("timeouts %s, %s", cfg.DeployTimeout, cfg.DrainTimeout)
+	}
+}
+
+func TestRoleProxyOverridesSingleSettings(t *testing.T) {
+	cfg := loadFixture(t, `
+service: shop
+servers:
+  web: [127.0.0.1]
+  api:
+    hosts: [127.0.0.1]
+    proxy:
+      host: api.example.com
+      ssl: false
+      app_port: 80
+      ssl_redirect: false
+      buffering: {requests: false, max_response_body: 5}
+      logging: {request_headers: [X-Api]}
+  worker:
+    hosts: [127.0.0.1]
+    proxy: false
+proxy:
+  host: shop.example.com
+  ssl: true
+  app_port: 8080
+  healthcheck: {path: /health, interval: 2}
+`, "")
+	web, api := cfg.RoleByName("web").Proxy, cfg.RoleByName("api").Proxy
+	if !web.SSL || web.AppPort != 8080 || !web.BufferRequests || web.Hosts[0] != "shop.example.com" || web.SSLRedirect != nil {
+		t.Errorf("web proxy %+v", web)
+	}
+	if api.SSL || api.AppPort != 80 || api.BufferRequests || !api.BufferResponses || api.MaxResponseBody != "5" ||
+		api.SSLRedirect == nil || *api.SSLRedirect || !slices.Equal(api.LogRequestHdrs, []string{"X-Api"}) ||
+		!slices.Equal(api.Hosts, []string{"api.example.com"}) {
+		t.Errorf("api proxy did not override: %+v", api)
+	}
+	if api.HealthPath != "/health" || *api.HealthInterval != 2*time.Second {
+		t.Errorf("api proxy did not inherit: %+v", api)
+	}
+	if cfg.RoleByName("worker").Proxy != nil {
+		t.Error("worker has a proxy")
 	}
 }

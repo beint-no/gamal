@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/beint-no/gamal/internal/config"
 	"github.com/beint-no/gamal/internal/docker"
 	"github.com/beint-no/gamal/internal/envfile"
+	"github.com/beint-no/gamal/internal/proxy"
 	"github.com/beint-no/gamal/internal/remote"
 	"github.com/beint-no/gamal/internal/shell"
 )
@@ -82,7 +84,7 @@ func (e *Engine) bootRole(ctx context.Context, host string, role config.Role) er
 	}
 	if err := e.startNew(ctx, host, role); err != nil {
 		if !e.Opt.DryRun {
-			_ = e.run(ctx, host, docker.Stop(targetName, 0))
+			e.stopFailed(ctx, host, role)
 		}
 		return err
 	}
@@ -91,6 +93,35 @@ func (e *Engine) bootRole(ctx context.Context, host string, role config.Role) er
 		_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.Stop(role.ContainerName(e.Cfg, old), timeout), IgnoreError: true})
 	}
 	return nil
+}
+
+// stopFailed stops the container of a failed or interrupted boot. Left running, it would be the
+// newest container, and the next deploy would take the one that serves traffic for a stale one.
+func (e *Engine) stopFailed(ctx context.Context, host string, role config.Role) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	name := role.ContainerName(e.Cfg, e.Cfg.Version)
+	// The proxy finishes a deploy command whose client is gone, so it may have switched already.
+	if role.RunningProxy() && e.proxyRoutesTo(ctx, host, role, name) {
+		return
+	}
+	_ = e.run(ctx, host, docker.Stop(name, 0))
+}
+
+func (e *Engine) proxyRoutesTo(ctx context.Context, host string, role config.Role, name string) bool {
+	id, err := e.captureIgnore(ctx, host, docker.ContainerID(name))
+	if err != nil || id == "" {
+		return false
+	}
+	out, err := e.captureIgnore(ctx, host, docker.ProxyList())
+	if err != nil {
+		return false
+	}
+	var services map[string]proxy.ServiceDescription
+	if err := json.Unmarshal([]byte(out), &services); err != nil {
+		return false
+	}
+	return strings.HasPrefix(services[role.ContainerPrefix(e.Cfg)].Target, id+":")
 }
 
 func (e *Engine) startNew(ctx context.Context, host string, role config.Role) error {

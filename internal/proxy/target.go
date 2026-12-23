@@ -321,10 +321,15 @@ func (t *target) closeConns() {
 	}
 }
 
+// addUpgrade registers an upgraded connection for a drain to cancel. One that arrives after the
+// drain cancelled the others is cancelled here, or the drain would wait its full timeout for it.
 func (t *target) addUpgrade(cancel *context.CancelFunc) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.upgrades[cancel] = struct{}{}
-	t.mu.Unlock()
+	if t.draining.Load() {
+		(*cancel)()
+	}
 }
 
 func (t *target) removeUpgrade(cancel *context.CancelFunc) {

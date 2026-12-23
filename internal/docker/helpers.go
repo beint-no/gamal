@@ -17,7 +17,7 @@ func boolFlag(name string, v bool) []string {
 }
 
 func seconds(d time.Duration) string {
-	return strconv.Itoa(int(d.Seconds())) + "s"
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64) + "s"
 }
 
 func ExtractVersion(name, prefix string) string {
@@ -32,15 +32,18 @@ func ExtraNetworks(cfg *config.Config) []string {
 	seen := map[string]struct{}{cfg.Network: {}}
 	var out []string
 	for _, r := range cfg.Roles {
-		n, _ := r.Options["network"].(string)
-		if n == "" {
-			continue
+		networks, isList := r.Options["network"].([]any)
+		if !isList {
+			networks = []any{r.Options["network"]}
 		}
-		if _, ok := seen[n]; ok {
-			continue
+		for _, network := range networks {
+			n := config.Stringify(network)
+			if _, ok := seen[n]; ok || n == "" {
+				continue
+			}
+			seen[n] = struct{}{}
+			out = append(out, n)
 		}
-		seen[n] = struct{}{}
-		out = append(out, n)
 	}
 	slices.Sort(out)
 	return out

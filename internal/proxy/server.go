@@ -64,9 +64,9 @@ type Server struct {
 	cfg     Config
 	tempDir string
 	router  *Router
-	log    *accessLog
-	certs  *autocert.Manager
-	cache  autocert.Cache
+	log     *accessLog
+	certs   *autocert.Manager
+	cache   autocert.Cache
 	// acmeHTTP answers HTTP-01 challenges.
 	acmeHTTP http.Handler
 
@@ -85,8 +85,8 @@ func NewServer(cfg Config) *Server {
 		cfg:     cfg,
 		tempDir: cfg.tempPath(),
 		router:  NewRouter(cfg.statePath()),
-		log:    newAccessLog(cfg.LogOutput, cfg.HTTPPort, cfg.HTTPSPort),
-		cache:  autocert.DirCache(cfg.certsPath()),
+		log:     newAccessLog(cfg.LogOutput, cfg.HTTPPort, cfg.HTTPSPort),
+		cache:   autocert.DirCache(cfg.certsPath()),
 	}
 	s.certs = &autocert.Manager{
 		Prompt: autocert.AcceptTOS,

@@ -240,13 +240,8 @@ func ListContainerStates(cfg *config.Config, role *config.Role) []string {
 }
 
 func ListStoppedIDs(cfg *config.Config) []string {
-	return []string{
-		"docker", "ps", "-q", "-a",
-		"--filter", "label=service=" + cfg.Service,
-		"--filter", "status=created",
-		"--filter", "status=exited",
-		"--filter", "status=dead",
-	}
+	args := append([]string{"docker", "ps", "-q", "-a"}, filterArgs(cfg, nil)...)
+	return append(args, "--filter", "status=created", "--filter", "status=exited", "--filter", "status=dead")
 }
 
 func PruneAppContainers(cfg *config.Config, role config.Role) []string {
@@ -371,6 +366,11 @@ func ProxyDeploy(cfg *config.Config, role config.Role, targetID string) []string
 
 func ProxyRemove(cfg *config.Config, role config.Role) []string {
 	return []string{"docker", "exec", config.ProxyContainerName, "gamal", "proxyd", "remove", role.ContainerPrefix(cfg)}
+}
+
+// ProxyList prints what the proxy routes where, as JSON.
+func ProxyList() []string {
+	return []string{"docker", "exec", config.ProxyContainerName, "gamal", "proxyd", "list", "--json"}
 }
 
 func ProxyResume(cfg *config.Config, role config.Role) []string {
