@@ -114,7 +114,8 @@ The proxy is the same Linux binary run as `gamal proxyd` inside `gamal-proxy`. T
 | `.gamal/proxy/options` | Extra `docker run` flags (default `--publish 80:80 --publish 443:443 --log-opt max-size=10m`) |
 | `.gamal/proxy/data/state.json` | Persisted services and targets |
 | `.gamal/proxy/data/certs/<host>` | Per-host certificate and key |
-| `gamal-proxy-logs/YYYY-MM-DD.jsonl` | Daily UTC JSONL request and proxy logs (14-day retention) |
+| `gamal-proxy-logs/YYYY-MM-DD.jsonl` | Today's JSONL request and proxy log, one file per UTC day |
+| `gamal-proxy-logs/YYYY-MM-DD.jsonl.zst` | Earlier days, compressed (14-day retention). `zstd -dcf` reads both forms |
 
 `docker logs gamal-proxy` holds proxy lifecycle events and errors, not requests.
 

@@ -32,6 +32,7 @@ import (
 
 	"github.com/beint-no/gamal/internal/config"
 	"github.com/beint-no/gamal/internal/docker"
+	"github.com/klauspost/compress/zstd"
 )
 
 type syncBuffer struct {
@@ -488,12 +489,8 @@ func TestDayLogWritesOneFilePerDayAndExpiresOldOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files := map[string]string{}
-	entries, _ := os.ReadDir(dir)
-	for _, entry := range entries {
-		data, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
-		files[entry.Name()] = string(data)
-	}
+	// Opened once more on a later day, everything before it is compressed.
+	files := readLogFiles(t, dir)
 	delete(files, time.Now().UTC().Format("2006-01-02")+".jsonl") // opened before the clock was set
 	want := map[string]string{"2030-01-05.jsonl": "old\n", "notes.txt": "old\n", "2030-01-10.jsonl": "late\n", "2030-01-11.jsonl": "early\n"}
 	if !maps.Equal(files, want) {
@@ -506,6 +503,65 @@ func TestDayLogWritesOneFilePerDayAndExpiresOldOnes(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "2030-01-11.jsonl")); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestDayLogCompressesClosedDays(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat(`{"msg":"Request","status":200}`+"\n", 50_000)
+	for name, content := range map[string]string{
+		"2030-01-01.jsonl.zst": "expired", "2030-01-08.jsonl": long, "2030-01-09.jsonl": "short\n",
+		"2030-01-09.jsonl.zst.tmp": "left by a crash", "notes.jsonl": "keep",
+	} {
+		os.WriteFile(filepath.Join(dir, name), []byte(content), 0o640)
+	}
+	log := &dayLog{dir: dir, retainDays: 5, now: time.Now, stop: make(chan struct{}), done: make(chan struct{})}
+	close(log.done)
+	if err := log.rotate(time.Date(2030, 1, 10, 0, 0, 1, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	log.background.Wait()
+
+	want := map[string]string{"2030-01-08.jsonl.zst": long, "2030-01-09.jsonl.zst": "short\n", "2030-01-10.jsonl": "", "notes.jsonl": "keep"}
+	if files := readLogFiles(t, dir); !maps.Equal(files, want) {
+		t.Errorf("log files %q", slices.Collect(maps.Keys(files)))
+	}
+	info, _ := os.Stat(filepath.Join(dir, "2030-01-08.jsonl.zst"))
+	if info.Size() > int64(len(long)/50) || info.Mode().Perm() != 0o640 {
+		t.Errorf("compressed to %d bytes with mode %v", info.Size(), info.Mode())
+	}
+
+	// Closing during compression leaves the original file alone.
+	os.WriteFile(filepath.Join(dir, "2030-01-07.jsonl"), []byte(long), 0o640)
+	close(log.stop)
+	if err := log.compress(filepath.Join(dir, "2030-01-07.jsonl")); err == nil {
+		t.Error("compressed after stop")
+	}
+	if files := readLogFiles(t, dir); files["2030-01-07.jsonl"] != long || len(files) != 5 {
+		t.Errorf("log files after stop %q", slices.Collect(maps.Keys(files)))
+	}
+	log.file.Close()
+}
+
+// readLogFiles returns the content of every file in dir, decompressed.
+func readLogFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	decoder, err := zstd.NewReader(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer decoder.Close()
+	files := map[string]string{}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		data, _ := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if strings.HasSuffix(entry.Name(), ".zst") {
+			if data, err = decoder.DecodeAll(data, nil); err != nil {
+				t.Fatalf("%s: %v", entry.Name(), err)
+			}
+		}
+		files[entry.Name()] = string(data)
+	}
+	return files
 }
 
 func TestParsesTheDeployCommandGamalSends(t *testing.T) {
