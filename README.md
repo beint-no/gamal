@@ -8,7 +8,7 @@ engine and runs everything without SSH or a registry round trip.
 
 ## Install
 
-Building requires Go 1.27+. Deploying requires Docker locally and on each target
+Building requires Go 1.28+. Deploying requires Docker locally and on each target
 host, plus SSH access for remote targets.
 
 ```sh

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -142,9 +143,9 @@ func (c *command) execute(ctx context.Context, args []string, out io.Writer) err
 				return &cur.flags[i]
 			}
 		}
-		for i := len(path) - 1; i >= 0; i-- {
-			for j := range path[i].persistent {
-				f := &path[i].persistent[j]
+		for _, p := range slices.Backward(path) {
+			for j := range p.persistent {
+				f := &p.persistent[j]
 				if (long != "" && f.name == long) || (short != "" && f.short == short) {
 					return f
 				}
