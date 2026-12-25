@@ -35,6 +35,7 @@ kept Kamal's names on the host.
   its state file to disk.
 - **0.5.5** upgrades gamal and gamal-proxy to Go 1.28rc1 (faster `net/http.Transport`
   connection pooling, idle HTTP/2 serve goroutine exit, and faster builds).
+- **0.5.6** simplifies proxy error matching with `errors.AsType`.
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal
