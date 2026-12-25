@@ -161,9 +161,8 @@ func (t *target) rewrite(pr *httputil.ProxyRequest) {
 }
 
 func (t *target) proxyError(w http.ResponseWriter, r *http.Request, err error) {
-	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.As(err, &tooLarge):
+	case isMaxBytesError(err):
 		writeError(w, http.StatusRequestEntityTooLarge, "")
 	case errors.Is(err, errBodyTimeout) || bodyTimedOut(r):
 		slog.Info("Timed out reading request body", "target", t.addr, "path", r.URL.Path, "error", err)
@@ -205,9 +204,14 @@ func markUnreached(w http.ResponseWriter) bool {
 	}
 }
 
+func isMaxBytesError(err error) bool {
+	_, ok := errors.AsType[*http.MaxBytesError](err)
+	return ok
+}
+
 func isDialError(err error) bool {
-	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial"
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && op.Op == "dial"
 }
 
 // waitHealthy polls the health check path until it answers 2xx.
@@ -356,8 +360,8 @@ func (p *bufferPool) Put(b []byte) {
 }
 
 func isTimeout(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
+	netErr, ok := errors.AsType[net.Error](err)
+	return ok && netErr.Timeout()
 }
 
 // The standard library reports chunked-encoding failures as plain errors, so they can only be

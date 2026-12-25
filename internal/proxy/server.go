@@ -366,9 +366,8 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached boo
 }
 
 func (s *Server) requestBodyError(rec *recorder, r *http.Request, err error) {
-	var tooLarge *http.MaxBytesError
 	switch {
-	case errors.Is(err, errBodyTooLarge) || errors.As(err, &tooLarge):
+	case errors.Is(err, errBodyTooLarge) || isMaxBytesError(err):
 		writeError(rec, http.StatusRequestEntityTooLarge, "")
 	case errors.Is(err, errBodyTimeout):
 		slog.Info("Timed out reading request body", "path", r.URL.Path, "error", err)
