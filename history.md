@@ -33,6 +33,8 @@ kept Kamal's names on the host.
   and `env` numbers and dates are passed as written. The proxy keeps logging
   after a failed write, closes WebSockets that arrive during a drain and syncs
   its state file to disk.
+- **0.5.5** upgrades gamal and gamal-proxy to Go 1.28rc1 (faster `net/http.Transport`
+  connection pooling, idle HTTP/2 serve goroutine exit, and faster builds).
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal
