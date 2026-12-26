@@ -42,10 +42,9 @@ type Executor interface {
 }
 
 type Options struct {
-	SSH             config.SSH
-	DryRun          bool
-	Logf            func(string, ...any)
-	ForceLocalHosts []string
+	SSH    config.SSH
+	DryRun bool
+	Logf   func(string, ...any)
 }
 
 type Manager struct {
@@ -85,9 +84,6 @@ func (m *Manager) IsLocal(host string) bool {
 	}
 	m.localIPsOnce.Do(func() {
 		m.localIPs = localIPs()
-		for _, h := range m.opt.ForceLocalHosts {
-			m.localIPs[h] = struct{}{}
-		}
 		if os.Getenv("GAMAL_FORCE_LOCAL") == "1" {
 			m.localIPs["*"] = struct{}{}
 		}
