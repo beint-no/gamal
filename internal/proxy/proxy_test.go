@@ -756,6 +756,31 @@ func TestServerStartClosesHTTPListenerOnFailure(t *testing.T) {
 	rebound.Close()
 }
 
+func TestLongQueryIsCutInTheLogOnly(t *testing.T) {
+	var got string
+	addr := backend(t, func(w http.ResponseWriter, r *http.Request) { got = r.URL.RawQuery })
+	h := newHarness(t, "")
+	h.deploy(DeployArgs{Service: "web", Target: addr, Hosts: []string{"app.test"}})
+
+	for _, length := range []int{maxLoggedQuery, maxLoggedQuery + 1} {
+		query := strings.Repeat("q", length)
+		readAll(t, h.request("GET", "app.test:80", "/?"+query, nil))
+		if got != query {
+			t.Errorf("app saw %d of %d query characters", len(got), length)
+		}
+		want := query
+		if length > maxLoggedQuery {
+			want = query[:maxLoggedQuery] + "..."
+		}
+		lines := h.logs.lines()
+		var entry map[string]any
+		json.Unmarshal([]byte(lines[len(lines)-1]), &entry)
+		if entry["query"] != want {
+			t.Errorf("query of %d characters logged as %v", length, entry["query"])
+		}
+	}
+}
+
 func TestAccessLogHandlesEmptyAndMultipleHeaders(t *testing.T) {
 	headers := compileLoggedHeaders("req_", []string{"Cache-Control", "X-Multi", "X-Single"})
 	h := http.Header{
