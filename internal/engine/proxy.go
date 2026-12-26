@@ -127,17 +127,28 @@ func (e *Engine) ProxyReboot(ctx context.Context) error {
 		if err := e.hook(ctx, "pre-proxy-reboot", hookEnv); err != nil {
 			return err
 		}
+		// Build on every host before stopping any proxy: a failed build must leave running proxies alone.
+		if err := e.eachHost(ctx, hosts, e.ensureProxyImage); err != nil {
+			return err
+		}
 		err := e.eachHost(ctx, hosts, func(ctx context.Context, host string) error {
-			// Build before stopping: a failed build must leave the running proxy alone.
-			if err := e.ensureProxyImage(ctx, host); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			_ = e.audit(ctx, host, "Rebooted proxy")
-			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.StopProxy(), IgnoreError: true})
-			_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.RemoveProxy(), IgnoreError: true})
-			return e.runScript(ctx, host, docker.ProxyRun(e.Cfg))
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			swapCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+			defer cancel()
+			_ = e.Exec.Run(swapCtx, host, remote.Command{Argv: docker.StopProxy(), IgnoreError: true})
+			_ = e.Exec.Run(swapCtx, host, remote.Command{Argv: docker.RemoveProxy(), IgnoreError: true})
+			return e.runScript(swapCtx, host, docker.ProxyRun(e.Cfg))
 		})
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		return e.hook(ctx, "post-proxy-reboot", hookEnv)

@@ -67,7 +67,7 @@ func (e *Engine) Push(ctx context.Context) error {
 			}
 		}
 	}
-	e.builtLocally = true
+	e.builtLocally = e.Cfg.DockerDriver()
 	return nil
 }
 
