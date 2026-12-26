@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,7 +128,7 @@ func Logout(server string) []string {
 }
 
 func ContainerID(name string) []string {
-	return []string{"docker", "container", "ls", "--all", "--filter", "name=^" + name + "$", "--quiet"}
+	return []string{"docker", "container", "ls", "--all", "--filter", "name=^" + regexp.QuoteMeta(name) + "$", "--quiet"}
 }
 
 func PS(cfg *config.Config, role *config.Role, extra ...string) []string {
@@ -416,10 +417,10 @@ func ProxyRun(cfg *config.Config) string {
 	data, logs := hostPath(cfg.ProxyDataDir()), hostPath(cfg.ProxyLogsDir())
 	return "mkdir -p -m 700 " + data + " " + logs + " && " + strings.Join([]string{
 		"echo",
-		"$(cat " + path.Join(cfg.ProxyHostDir(), "options") + " 2>/dev/null || echo " + shell.Quote(optsDefault) + ")",
+		"$(cat " + shell.Quote(path.Join(cfg.ProxyHostDir(), "options")) + " 2>/dev/null || echo " + shell.Quote(optsDefault) + ")",
 		config.ProxyImage(),
 		"| xargs docker run --name", config.ProxyContainerName,
-		"--network", cfg.Network,
+		"--network", shell.Quote(cfg.Network),
 		"--detach",
 		"--restart", "unless-stopped",
 		"--user", `"$(id -u):$(id -g)"`,
@@ -439,7 +440,7 @@ func hostPath(p string) string {
 }
 
 func ProxyStartOrRun(cfg *config.Config) string {
-	return "docker container start " + config.ProxyContainerName + " || " + ProxyRun(cfg)
+	return "docker container start " + config.ProxyContainerName + " || { " + ProxyRun(cfg) + "; }"
 }
 
 func AcquireLock(dir, detailsB64 string) string {

@@ -3,8 +3,10 @@ package docker
 import (
 	"encoding/base64"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -228,5 +230,143 @@ func TestFractionalSecondsAndNetworkLists(t *testing.T) {
 	}
 	if stopped := strings.Join(ListStoppedIDs(cfg), " "); !strings.Contains(stopped, "label=destination= ") {
 		t.Errorf("retention spans destinations: %s", stopped)
+	}
+}
+
+func TestProxyStartOrRunSkipsRunWhenStartSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "docker.log")
+	dockerStub := filepath.Join(binDir, "docker")
+	script := `#!/bin/sh
+printf '%s\n' "$*" >> "$DOCKER_LOG"
+if [ "$1" = "container" ] && [ "$2" = "start" ]; then
+  exit "$START_EXIT"
+fi
+`
+	if err := os.WriteFile(dockerStub, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		RunDirectory: filepath.Join(dir, ".gamal"),
+		Network:      "gamal",
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_LOG", logFile)
+
+	t.Run("start succeeds", func(t *testing.T) {
+		_ = os.Remove(logFile)
+		t.Setenv("START_EXIT", "0")
+		if out, err := exec.Command("sh", "-c", ProxyStartOrRun(cfg)).CombinedOutput(); err != nil {
+			t.Fatalf("command failed: %v\n%s", err, out)
+		}
+		got, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(got), "run --name") {
+			t.Fatalf("docker run executed after docker container start succeeded:\n%s", got)
+		}
+	})
+
+	t.Run("start fails", func(t *testing.T) {
+		_ = os.Remove(logFile)
+		t.Setenv("START_EXIT", "1")
+		if out, err := exec.Command("sh", "-c", ProxyStartOrRun(cfg)).CombinedOutput(); err != nil {
+			t.Fatalf("command failed: %v\n%s", err, out)
+		}
+		got, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(got), "run --name") {
+			t.Fatalf("expected docker run after docker container start failed:\n%s", got)
+		}
+	})
+}
+
+func TestProxyRunQuotesOptionsPathWithSpaces(t *testing.T) {
+	dir := t.TempDir()
+	runDir := filepath.Join(dir, "my app", ".gamal")
+	proxyDir := filepath.Join(runDir, "proxy")
+	if err := os.MkdirAll(proxyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proxyDir, "options"), []byte("--publish 8080:80\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logFile := filepath.Join(dir, "docker.log")
+	if err := os.WriteFile(filepath.Join(binDir, "docker"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$DOCKER_LOG\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{RunDirectory: runDir, Network: "gamal"}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOCKER_LOG", logFile)
+
+	if out, err := exec.Command("sh", "-c", ProxyRun(cfg)).CombinedOutput(); err != nil {
+		t.Fatalf("ProxyRun failed: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "--publish 8080:80") {
+		t.Fatalf("custom options file was ignored (got %q)", strings.TrimSpace(string(got)))
+	}
+
+	cfgSpacedNet := &config.Config{RunDirectory: ".gamal", Network: "my net"}
+	if gotCmd := ProxyRun(cfgSpacedNet); !strings.Contains(gotCmd, "--network 'my net'") {
+		t.Fatalf("network not quoted in %s", gotCmd)
+	}
+}
+
+func TestContainerIDQuotesRegexMetacharacters(t *testing.T) {
+	args := ContainerID("app-web-1.2.3")
+	var filter string
+	for i := range len(args) - 1 {
+		if args[i] == "--filter" {
+			filter = args[i+1]
+		}
+	}
+	pattern, ok := strings.CutPrefix(filter, "name=")
+	if !ok {
+		t.Fatalf("missing name= filter in %v", args)
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		t.Fatalf("invalid filter regex %q: %v", pattern, err)
+	}
+	if !re.MatchString("app-web-1.2.3") {
+		t.Fatalf("filter %q did not match exact name", pattern)
+	}
+	if re.MatchString("app-web-1-2-3") {
+		t.Fatalf("filter %q falsely matched different name with dashes", pattern)
+	}
+}
+
+func TestRegistryCacheTrimsTrailingSlashOnServer(t *testing.T) {
+	cfg := &config.Config{
+		Service:  "app",
+		Image:    "app",
+		Version:  "v1",
+		Registry: config.Registry{Server: "ghcr.io/org/"},
+		Builder: config.Builder{
+			Driver:     "docker-container",
+			Dockerfile: "Dockerfile",
+			Cache:      &config.Cache{Type: "registry"},
+		},
+	}
+	got := strings.Join(Build(cfg, false), " ")
+	want := "type=registry,ref=ghcr.io/org/app-build-cache"
+	if !strings.Contains(got, "--cache-from "+want) || !strings.Contains(got, "--cache-to "+want) {
+		t.Fatalf("unexpected cache flags in %s", got)
 	}
 }
