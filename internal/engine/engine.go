@@ -20,7 +20,10 @@ import (
 	"github.com/beint-no/gamal/internal/version"
 )
 
-const cleanupTimeout = 30 * time.Second
+const (
+	cleanupTimeout      = 30 * time.Second
+	noDeployLockMessage = "There is no deploy lock"
+)
 
 type Options struct {
 	SkipHooks        bool
@@ -65,17 +68,21 @@ func New(cfg *config.Config, opt Options) (*Engine, error) {
 	if opt.LockWaitInterval == 0 {
 		opt.LockWaitInterval = 15 * time.Second
 	}
+	e := &Engine{Cfg: cfg, Opt: opt, started: time.Now()}
 	ex, err := remote.New(remote.Options{
 		SSH:    cfg.SSH,
 		DryRun: opt.DryRun,
 		Logf: func(format string, args ...any) {
-			fmt.Fprintf(opt.Err, color.Dim("  "+format+"\n"), args...)
+			e.outMu.Lock()
+			defer e.outMu.Unlock()
+			fmt.Fprintf(e.Opt.Err, color.Dim("  "+format+"\n"), args...)
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &Engine{Cfg: cfg, Exec: ex, Opt: opt, started: time.Now()}, nil
+	e.Exec = ex
+	return e, nil
 }
 
 func (e *Engine) Close() error { return e.Exec.Close() }
@@ -217,8 +224,9 @@ func (e *Engine) acquireLockWait(ctx context.Context) error {
 	e.Step("Acquiring the deploy lock (waiting up to %s)...", e.Opt.LockWaitTimeout)
 	deadline := time.Now().Add(e.Opt.LockWaitTimeout)
 	shown := false
+	retriedMissing := false
 	for {
-		err := e.tryLock(ctx)
+		err := e.runAcquireLock(ctx, "Automatic deploy lock")
 		if err == nil {
 			return nil
 		}
@@ -230,11 +238,21 @@ func (e *Engine) acquireLockWait(ctx context.Context) error {
 			if statusErr != nil {
 				return statusErr
 			}
-			fmt.Fprintln(e.Opt.Out, status)
-			if !strings.Contains(status, "Message: Automatic deploy lock") {
-				return fmt.Errorf("deploy lock is held manually; refusing to wait")
+			if status == noDeployLockMessage {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if !retriedMissing && time.Until(deadline) > 0 {
+					retriedMissing = true
+					continue
+				}
+			} else {
+				fmt.Fprintln(e.Opt.Out, status)
+				if !strings.Contains(status, "Message: Automatic deploy lock") {
+					return fmt.Errorf("deploy lock is held manually; refusing to wait")
+				}
+				shown = true
 			}
-			shown = true
 		}
 		remain := time.Until(deadline)
 		if remain <= 0 {
@@ -251,12 +269,16 @@ func (e *Engine) tryLock(ctx context.Context) error {
 	return e.acquireLockWithMessage(ctx, "Automatic deploy lock")
 }
 
-func (e *Engine) acquireLockWithMessage(ctx context.Context, message string) error {
+func (e *Engine) runAcquireLock(ctx context.Context, message string) error {
 	host := e.Cfg.PrimaryHost()
 	details := fmt.Sprintf("Locked by: %s at %s\nVersion: %s\nMessage: %s",
 		e.lockUser(), time.Now().UTC().Format(time.RFC3339), e.Cfg.Version, message)
 	b64 := base64.StdEncoding.EncodeToString([]byte(details))
-	err := e.runScript(ctx, host, docker.AcquireLock(e.Cfg.LockDir(), b64))
+	return e.runScript(ctx, host, docker.AcquireLock(e.Cfg.LockDir(), b64))
+}
+
+func (e *Engine) acquireLockWithMessage(ctx context.Context, message string) error {
+	err := e.runAcquireLock(ctx, message)
 	if err != nil && isLockHeld(err) {
 		status, _ := e.LockStatus(ctx)
 		return fmt.Errorf("deploy lock already in place!\n%s", status)
@@ -273,7 +295,7 @@ func (e *Engine) LockStatus(ctx context.Context) (string, error) {
 	out, err := e.capture(ctx, e.Cfg.PrimaryHost(), docker.LockStatus(e.Cfg.LockDir()))
 	if err != nil {
 		if isLockMissing(err) {
-			return "There is no deploy lock", nil
+			return noDeployLockMessage, nil
 		}
 		return "", err
 	}

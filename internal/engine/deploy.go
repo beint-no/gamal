@@ -105,8 +105,11 @@ func (e *Engine) Setup(ctx context.Context) error {
 func (e *Engine) containerAvailable(ctx context.Context, version string) (bool, error) {
 	for _, host := range e.Cfg.Hosts() {
 		for _, role := range e.Cfg.RolesOn(host) {
-			id, err := e.captureIgnore(ctx, host, docker.ContainerID(role.ContainerName(e.Cfg, version)))
-			if err != nil || strings.TrimSpace(id) == "" {
+			id, err := e.capture(ctx, host, docker.ContainerID(role.ContainerName(e.Cfg, version)))
+			if err != nil {
+				return false, err
+			}
+			if strings.TrimSpace(id) == "" {
 				return false, nil
 			}
 		}

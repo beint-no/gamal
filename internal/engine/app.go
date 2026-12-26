@@ -50,7 +50,7 @@ func (e *Engine) bootRole(ctx context.Context, host string, role config.Role) er
 			return err
 		}
 	} else {
-		out, err := e.captureIgnore(ctx, host, docker.ListContainerStates(e.Cfg, &role))
+		out, err := e.capture(ctx, host, docker.ListContainerStates(e.Cfg, &role))
 		if err != nil {
 			return err
 		}
@@ -180,6 +180,9 @@ func (e *Engine) waitHealthy(ctx context.Context, host string, role config.Role)
 	attempt := 1
 	for {
 		status, _ := e.captureIgnore(ctx, host, docker.InspectHealth(name))
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if status == "running" || status == "healthy" {
 			if status == "running" && e.Cfg.ReadinessDelay > 0 {
 				e.Info("Container is running, waiting for readiness delay of %s", e.Cfg.ReadinessDelay)
@@ -187,6 +190,9 @@ func (e *Engine) waitHealthy(ctx context.Context, host string, role config.Role)
 					return err
 				}
 				status, _ = e.captureIgnore(ctx, host, docker.InspectHealth(name))
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 			}
 			if status == "running" || status == "healthy" {
 				e.Info("Container is healthy!")
@@ -215,7 +221,7 @@ func (e *Engine) dumpBootFailure(ctx context.Context, host string, role config.R
 }
 
 func (e *Engine) currentVersion(ctx context.Context, host string, role config.Role) (string, error) {
-	out, err := e.captureIgnore(ctx, host, docker.ListRunningNames(e.Cfg, &role))
+	out, err := e.capture(ctx, host, docker.ListRunningNames(e.Cfg, &role))
 	if err != nil {
 		return "", err
 	}
@@ -300,7 +306,10 @@ func (e *Engine) AppStop(ctx context.Context) error {
 				if role.RunningProxy() {
 					_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.ProxyRemove(e.Cfg, *role), IgnoreError: true})
 				}
-				ver, _ := e.currentVersion(ctx, host, *role)
+				ver, err := e.currentVersion(ctx, host, *role)
+				if err != nil {
+					return err
+				}
 				if ver != "" {
 					timeout := int(e.Cfg.RoleStopTimeout(*role).Seconds())
 					_ = e.Exec.Run(ctx, host, remote.Command{Argv: docker.Stop(role.ContainerName(e.Cfg, ver), timeout), IgnoreError: true})
@@ -357,7 +366,10 @@ func (e *Engine) AppLogs(ctx context.Context, since string, lines int, grep, con
 		if role == nil {
 			return fmt.Errorf("no primary role")
 		}
-		ver, _ := e.currentVersion(ctx, host, *role)
+		ver, err := e.currentVersion(ctx, host, *role)
+		if err != nil {
+			return err
+		}
 		if ver != "" {
 			target = role.ContainerName(e.Cfg, ver)
 		}
@@ -379,7 +391,10 @@ func (e *Engine) AppVersion(ctx context.Context) error {
 		if len(roles) == 0 {
 			continue
 		}
-		ver, _ := e.currentVersion(ctx, host, *roles[0])
+		ver, err := e.currentVersion(ctx, host, *roles[0])
+		if err != nil {
+			return err
+		}
 		fmt.Fprintf(e.Opt.Out, "%s: %s\n", host, ver)
 	}
 	return nil
@@ -435,7 +450,13 @@ func (e *Engine) AppExec(ctx context.Context, cmd []string, interactive, reuse, 
 		return fmt.Errorf("no primary role")
 	}
 	if interactive && reuse {
-		ver, _ := e.currentVersion(ctx, host, *role)
+		ver, err := e.currentVersion(ctx, host, *role)
+		if err != nil {
+			return err
+		}
+		if ver == "" && !e.Opt.DryRun {
+			return fmt.Errorf("no running container on %s", host)
+		}
 		name := role.ContainerName(e.Cfg, ver)
 		argv := docker.Exec(name, true, env, cmd)
 		return e.Exec.Interactive(ctx, host, remote.Command{Argv: argv})
@@ -448,7 +469,13 @@ func (e *Engine) AppExec(ctx context.Context, cmd []string, interactive, reuse, 
 	if reuse {
 		return e.eachHost(ctx, e.Cfg.Hosts(), func(ctx context.Context, host string) error {
 			for _, role := range e.Cfg.RolesOn(host) {
-				ver, _ := e.currentVersion(ctx, host, *role)
+				ver, err := e.currentVersion(ctx, host, *role)
+				if err != nil {
+					return err
+				}
+				if ver == "" && !e.Opt.DryRun {
+					return fmt.Errorf("no running container on %s", host)
+				}
 				out, err := e.capture(ctx, host, docker.Exec(role.ContainerName(e.Cfg, ver), false, env, cmd))
 				if err != nil {
 					return err
@@ -506,6 +533,9 @@ func (e *Engine) AppRemove(ctx context.Context) error {
 }
 
 func sleepContext(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
