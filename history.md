@@ -37,6 +37,7 @@ kept Kamal's names on the host.
   connection pooling, idle HTTP/2 serve goroutine exit, and faster builds).
 - **0.5.6** simplifies proxy error matching with `errors.AsType`.
 - **0.5.7** cuts query strings over 1,024 characters in the access log.
+- **0.5.8** stops `deadlineBody` from updating HTTP/2 read deadlines after `ServeHTTP` returns, publishes restored proxy routes before starting certificate renewal, clears backend headers on buffered response errors, and removes dead internal code.
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal

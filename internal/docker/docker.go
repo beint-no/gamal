@@ -267,10 +267,6 @@ func ContainerImages(service string) []string {
 	return []string{"docker", "container", "ls", "-a", "--format", "{{.Image}}", "--filter", "label=service=" + service}
 }
 
-func InspectProxyImage() []string {
-	return []string{"docker", "inspect", config.ProxyContainerName, "--format", "{{.Config.Image}}"}
-}
-
 func InspectProxyState(cfg *config.Config) []string {
 	return []string{
 		"docker", "inspect", config.ProxyContainerName,

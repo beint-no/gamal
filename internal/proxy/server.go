@@ -233,7 +233,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serve(rec *recorder, r *http.Request, info *requestLog) {
 	if s.cfg.RequestBodyTimeout > 0 && hasBody(r) {
-		r.Body = newDeadlineBody(rec, r, s.cfg.RequestBodyTimeout)
+		body := newDeadlineBody(rec, r, s.cfg.RequestBodyTimeout)
+		defer body.done()
+		r.Body = body
 	}
 
 	svc := s.router.table.Load().lookup(r.Host)
@@ -357,9 +359,7 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached boo
 		} else {
 			slog.Error("Error sending response", "path", r.URL.Path, "error", err)
 		}
-		header := rec.Header()
-		header.Del("Content-Length")
-		header.Del("Content-Encoding")
+		clear(rec.Header())
 		writeError(rec, http.StatusInternalServerError, "")
 	}
 	return true

@@ -34,6 +34,9 @@ type deadlineBody struct {
 	timeout    time.Duration
 	keepArmed  bool
 	timedOut   atomic.Bool
+
+	mu       sync.Mutex
+	disabled bool
 }
 
 func newDeadlineBody(w http.ResponseWriter, r *http.Request, timeout time.Duration) *deadlineBody {
@@ -49,17 +52,43 @@ func newDeadlineBody(w http.ResponseWriter, r *http.Request, timeout time.Durati
 	return b
 }
 
+func (b *deadlineBody) setDeadline(deadline time.Time) {
+	b.mu.Lock()
+	if !b.disabled {
+		_ = b.controller.SetReadDeadline(deadline)
+	}
+	b.mu.Unlock()
+}
+
+// done stops further deadline updates before ServeHTTP returns, because http.Transport may keep
+// reading the request body after the handler exits and net/http invalidates the ResponseWriter.
+func (b *deadlineBody) done() {
+	b.mu.Lock()
+	b.disabled = true
+	if !b.keepArmed {
+		_ = b.controller.SetReadDeadline(time.Time{})
+	}
+	b.mu.Unlock()
+}
+
 func (b *deadlineBody) Read(p []byte) (int, error) {
-	_ = b.controller.SetReadDeadline(time.Now().Add(b.timeout))
+	b.setDeadline(time.Now().Add(b.timeout))
 	n, err := b.ReadCloser.Read(p)
 	if err == io.EOF || !b.keepArmed {
-		_ = b.controller.SetReadDeadline(time.Time{})
+		b.setDeadline(time.Time{})
 	}
 	if err != nil && err != io.EOF && (errors.Is(err, os.ErrDeadlineExceeded) || isTimeout(err)) {
 		b.timedOut.Store(true)
 		err = fmt.Errorf("%w: %w", errBodyTimeout, err)
 	}
 	return n, err
+}
+
+func (b *deadlineBody) Close() error {
+	b.mu.Lock()
+	b.disabled = true
+	b.mu.Unlock()
+	return b.ReadCloser.Close()
 }
 
 func bodyTimedOut(r *http.Request) bool {

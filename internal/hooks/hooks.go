@@ -59,7 +59,6 @@ func env(cfg *config.Config, performer string, extra map[string]string) []string
 		}
 	}
 	kv := map[string]string{
-		"GAMAL_RECORDED_AT":     "",
 		"GAMAL_PERFORMER":       performer,
 		"GAMAL_VERSION":         cfg.Version,
 		"GAMAL_SERVICE_VERSION": cfg.Service + "@" + cfg.AbbreviatedVersion(),

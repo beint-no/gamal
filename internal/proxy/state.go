@@ -59,7 +59,7 @@ func (r *Router) restoreState() {
 	}
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	var tlsHosts []string
 	for _, s := range saved {
 		opts := serviceOptions{Hosts: normalizeHosts(s.Hosts), TLS: s.TLS, TLSRedirect: s.TLSRedirect}
 		err := validateServiceOptions(opts)
@@ -79,12 +79,17 @@ func (r *Router) restoreState() {
 		svc.target.Store(t)
 		svc.stopped.Store(s.StopMessage)
 		r.services[s.Service] = svc
-		if opts.TLS && r.certificateWanted != nil {
-			r.certificateWanted(opts.Hosts)
+		if opts.TLS {
+			tlsHosts = append(tlsHosts, opts.Hosts...)
 		}
 	}
 	r.rebuildTable()
-	slog.Info("Restored saved state", "path", r.statePath, "services", len(r.services))
+	restored := len(r.services)
+	r.mu.Unlock()
+	if len(tlsHosts) > 0 && r.certificateWanted != nil {
+		r.certificateWanted(tlsHosts)
+	}
+	slog.Info("Restored saved state", "path", r.statePath, "services", restored)
 }
 
 // saveState writes the state file, replacing it atomically. The new file reaches the disk before
