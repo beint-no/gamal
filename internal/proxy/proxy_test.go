@@ -907,3 +907,113 @@ func TestBufferedResponseOverflowClearsBackendHeaders(t *testing.T) {
 		}
 	}
 }
+
+type deadlineWriter struct {
+	http.ResponseWriter
+	invalidated atomic.Bool
+	calls       atomic.Int64
+}
+
+func (w *deadlineWriter) SetReadDeadline(time.Time) error {
+	if w.invalidated.Load() {
+		panic("SetReadDeadline called after handler returned")
+	}
+	w.calls.Add(1)
+	return nil
+}
+
+func TestDeadlineBodyStopsUpdatingDeadlineAfterDone(t *testing.T) {
+	w := &deadlineWriter{ResponseWriter: httptest.NewRecorder()}
+	req := httptest.NewRequest("POST", "https://tls.test/", strings.NewReader("hello world"))
+	req.ProtoMajor = 2
+	body := newDeadlineBody(w, req, time.Minute)
+
+	buf := make([]byte, 5)
+	if _, err := body.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	body.done()
+	w.invalidated.Store(true)
+	callsAfterDone := w.calls.Load()
+
+	if _, err := body.Read(buf); err != nil {
+		t.Fatal(err)
+	}
+	if w.calls.Load() != callsAfterDone {
+		t.Fatalf("SetReadDeadline called %d times after done", w.calls.Load()-callsAfterDone)
+	}
+}
+
+func TestHTTP2EarlyResponseWithRequestBody(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "gamal-proxy-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	writeCertificate(t, Config{DataDir: dir}.certsPath(), "tls.test")
+
+	srv := NewServer(Config{
+		Bind:               "127.0.0.1",
+		DataDir:            dir,
+		ReadHeaderTimeout:  10 * time.Second,
+		IdleTimeout:        time.Minute,
+		RequestBodyTimeout: time.Minute,
+		LogOutput:          io.Discard,
+	})
+	if err := srv.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Stop)
+
+	if err := srv.router.Deploy(context.Background(), DeployArgs{
+		Service: "secure",
+		Target: backend(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "2")
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, "no")
+			w.(http.Flusher).Flush()
+			time.Sleep(30 * time.Millisecond)
+		}),
+		Hosts:         []string{"tls.test"},
+		TLS:           true,
+		DeployTimeout: 5 * time.Second,
+		TargetOptions: targetOptions{HealthCheckInterval: 20 * time.Millisecond},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Transport: &http.Transport{
+		ForceAttemptHTTP2: true,
+		TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return net.Dial(network, fmt.Sprintf("127.0.0.1:%d", srv.HTTPSPort()))
+		},
+	}}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			chunk := make([]byte, 32<<10)
+			for range 15 {
+				pr, pw := io.Pipe()
+				go func() {
+					for range 128 {
+						if _, err := pw.Write(chunk); err != nil {
+							return
+						}
+					}
+					pw.Close()
+				}()
+				resp, err := client.Post("https://tls.test/", "text/plain", pr)
+				if err == nil {
+					io.Copy(io.Discard, resp.Body)
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusUnauthorized {
+						t.Errorf("status = %d, want 401", resp.StatusCode)
+					}
+				}
+				pw.Close()
+			}
+		})
+	}
+	wg.Wait()
+}

@@ -233,7 +233,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serve(rec *recorder, r *http.Request, info *requestLog) {
 	if s.cfg.RequestBodyTimeout > 0 && hasBody(r) {
-		r.Body = newDeadlineBody(rec, r, s.cfg.RequestBodyTimeout)
+		body := newDeadlineBody(rec, r, s.cfg.RequestBodyTimeout)
+		defer body.done()
+		r.Body = body
 	}
 
 	svc := s.router.table.Load().lookup(r.Host)
