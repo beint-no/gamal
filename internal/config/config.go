@@ -229,7 +229,7 @@ func (c *Config) ProxyDataDir() string {
 
 // ProxyLogsDir holds the proxy's log files on the host, beside the run directory.
 func (c *Config) ProxyLogsDir() string {
-	return path.Join(path.Dir(c.RunDirectory), "gamal-proxy-logs")
+	return path.Join(path.Dir(path.Clean(c.RunDirectory)), "gamal-proxy-logs")
 }
 
 func (c *Config) Hosts() []string {
@@ -399,8 +399,10 @@ func (c *Config) ResolvedSecrets(keys []string) (map[string]string, []string, er
 		if err != nil {
 			return nil, nil, err
 		}
+		if _, exists := out[name]; !exists {
+			order = append(order, name)
+		}
 		out[name] = v
-		order = append(order, name)
 	}
 	return out, order, nil
 }

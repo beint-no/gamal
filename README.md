@@ -97,11 +97,11 @@ Run `gamal help` or `gamal <command> --help` for flags and subcommands.
 
 Files live under the deploying user's `~/.gamal`:
 
-- `.gamal/apps/<service>/env/roles/<role>.env` — app environment
+- `.gamal/apps/<service>[-<destination>]/env/roles/<role>.env` — app environment
 - `.gamal/lock-<service>[-<destination>]` — deploy lock
-- `.gamal/<service>-audit.log` — audit log
+- `.gamal/<service>[-<destination>]-audit.log` — audit log
 
-Containers are named `<service>-<role>-<version>`, labelled `service`, `role`, and `destination`, and attached to the `gamal` network.
+Containers are named `<service>-<role>[-<destination>]-<version>`, labelled `service`, `role`, and `destination`, and attached to the `gamal` network.
 
 ## gamal-proxy
 

@@ -135,7 +135,7 @@ func parseBuilder(c *Config, v any) {
 	}
 	if arch, ok := m["arch"]; ok {
 		c.Builder.Arches = asStringSlice(arch)
-		if len(c.Builder.Arches) == 0 {
+		if len(c.Builder.Arches) == 0 && isScalar(arch) {
 			if s := Stringify(arch); s != "" {
 				c.Builder.Arches = []string{s}
 			}
@@ -154,10 +154,10 @@ func parseBuilder(c *Config, v any) {
 	c.Builder.Args = asStringMap(m["args"])
 	c.Builder.Secrets = asStringSlice(m["secrets"])
 	c.Builder.SSH = Stringify(m["ssh"])
-	if v, ok := m["provenance"]; ok {
+	if v, ok := m["provenance"]; ok && v != nil {
 		c.Builder.Provenance = new(Stringify(v))
 	}
-	if v, ok := m["sbom"]; ok {
+	if v, ok := m["sbom"]; ok && v != nil {
 		c.Builder.SBOM = new(Stringify(v))
 	}
 	if cm, ok := asMap(m["cache"]); ok {
@@ -206,14 +206,14 @@ func parseProxy(dst *Proxy, v any) error {
 	}
 	dst.Enabled = true
 	dst.AppPort = intVal(m["app_port"], dst.AppPort)
-	if _, ok := m["ssl"]; ok {
-		ssl, isBool := m["ssl"].(bool)
-		if !isBool {
+	if m["ssl"] != nil {
+		ssl, ok := parseBool(m["ssl"])
+		if !ok {
 			return fmt.Errorf("proxy/ssl: should be true or false")
 		}
 		dst.SSL = ssl
 	}
-	if _, ok := m["host"]; ok && m["hosts"] != nil {
+	if m["host"] != nil && m["hosts"] != nil {
 		return fmt.Errorf("proxy: specify host or hosts, not both")
 	}
 	if h := Stringify(m["host"]); h != "" {
@@ -266,7 +266,9 @@ func parseEnv(dst *Env, v any) {
 	if !ok {
 		return
 	}
-	if _, hasSecret := m["secret"]; hasSecret || m["clear"] != nil {
+	_, hasClear := m["clear"]
+	_, hasSecret := m["secret"]
+	if hasClear || hasSecret {
 		if cl, ok := asMap(m["clear"]); ok {
 			dst.Clear = asStringMap(cl)
 		}
@@ -348,26 +350,33 @@ func parseHostList(v any) ([]string, error) {
 	}
 	list, ok := asList(v)
 	if !ok {
-		if s := Stringify(v); s != "" {
+		if s := Stringify(v); strings.TrimSpace(s) != "" && isScalar(v) {
 			return []string{s}, nil
 		}
 		return nil, fmt.Errorf("hosts: should be an array")
 	}
 	var hosts []string
 	for _, item := range list {
+		var h string
 		switch t := item.(type) {
 		case string:
-			hosts = append(hosts, t)
+			h = t
 		case map[string]any:
 			if len(t) != 1 {
 				return nil, fmt.Errorf("hosts: tagged host must have a single key")
 			}
-			for h := range t {
-				hosts = append(hosts, h)
+			for k := range t {
+				h = k
 			}
+		case []any:
+			return nil, fmt.Errorf("hosts: a host should be a single value, not a list")
 		default:
-			hosts = append(hosts, Stringify(item))
+			h = Stringify(item)
 		}
+		if strings.TrimSpace(h) == "" {
+			return nil, fmt.Errorf("hosts: host cannot be empty")
+		}
+		hosts = append(hosts, h)
 	}
 	return hosts, nil
 }
@@ -405,7 +414,7 @@ func newRole(c *Config, name string, hosts []string, spec map[string]any) (Role,
 		parseEnv(&extra, v)
 		r.Env = mergeEnv(r.Env, extra)
 	}
-	if v, ok := spec["logging"]; ok {
+	if v, ok := spec["logging"]; ok && v != nil {
 		parseLogging(&r.Logging, v)
 	}
 	if v, ok := spec["labels"]; ok {
@@ -428,13 +437,15 @@ func mergeEnv(a, b Env) Env {
 	clear := map[string]string{}
 	maps.Copy(clear, a.Clear)
 	maps.Copy(clear, b.Clear)
-	seen := map[string]struct{}{}
+	index := map[string]int{}
 	var secrets []string
 	for _, s := range append(append([]string{}, a.Secrets...), b.Secrets...) {
-		if _, ok := seen[s]; ok {
+		name, _, _ := strings.Cut(s, ":")
+		if i, ok := index[name]; ok {
+			secrets[i] = s
 			continue
 		}
-		seen[s] = struct{}{}
+		index[name] = len(secrets)
 		secrets = append(secrets, s)
 	}
 	return Env{Clear: clear, Secrets: secrets}
