@@ -357,9 +357,7 @@ func (s *Server) forward(rec *recorder, r *http.Request, t *target) (reached boo
 		} else {
 			slog.Error("Error sending response", "path", r.URL.Path, "error", err)
 		}
-		header := rec.Header()
-		header.Del("Content-Length")
-		header.Del("Content-Encoding")
+		clear(rec.Header())
 		writeError(rec, http.StatusInternalServerError, "")
 	}
 	return true

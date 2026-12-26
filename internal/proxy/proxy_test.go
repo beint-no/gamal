@@ -842,3 +842,68 @@ func TestDrainCancelsAnUpgradeThatArrivesDuringIt(t *testing.T) {
 	}
 	<-drained
 }
+
+func TestRestoreStateBuildsTableBeforeLoadingCertificates(t *testing.T) {
+	dir := t.TempDir()
+	statePath := Config{DataDir: dir}.statePath()
+
+	r1 := NewRouter(statePath)
+	if err := r1.Deploy(context.Background(), DeployArgs{
+		Service:       "secure",
+		Target:        backend(t, named("ok")),
+		Hosts:         []string{"tls.test"},
+		TLS:           true,
+		DeployTimeout: 5 * time.Second,
+		TargetOptions: targetOptions{HealthCheckInterval: 20 * time.Millisecond},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r2 := NewRouter(statePath)
+	var called []string
+	r2.certificateWanted = func(hosts []string) {
+		for _, host := range hosts {
+			if !r2.allowsCertificate(host) {
+				t.Errorf("allowsCertificate(%q) = false during certificateWanted", host)
+			}
+		}
+		if len(r2.List()) != 1 {
+			t.Errorf("expected 1 restored service, got %d", len(r2.List()))
+		}
+		called = append(called, hosts...)
+	}
+	r2.restoreState()
+	if !slices.Equal(called, []string{"tls.test"}) {
+		t.Fatalf("certificateWanted got %v, want [tls.test]", called)
+	}
+}
+
+func TestBufferedResponseOverflowClearsBackendHeaders(t *testing.T) {
+	addr := backend(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "session=secret")
+		w.Header().Set("Content-Disposition", `attachment; filename="report.pdf"`)
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("X-Backend", "leaky")
+		io.WriteString(w, strings.Repeat("x", 501))
+	})
+	h := newHarness(t, "")
+	h.deploy(DeployArgs{
+		Service: "limited",
+		Target:  addr,
+		Hosts:   []string{"limited.test"},
+		TargetOptions: targetOptions{
+			BufferResponses:     true,
+			MaxResponseBodySize: 500,
+		},
+	})
+	resp := h.request("GET", "limited.test", "/", nil)
+	_ = readAll(t, resp)
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+	for _, name := range []string{"Set-Cookie", "Content-Disposition", "ETag", "X-Backend"} {
+		if v := resp.Header.Get(name); v != "" {
+			t.Errorf("500 overflow response leaked backend header %s: %q", name, v)
+		}
+	}
+}
