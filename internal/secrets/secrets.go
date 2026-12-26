@@ -137,10 +137,11 @@ func readValue(src string, i int) (string, int, int, error) {
 		for i < len(src) && src[i] != '\n' {
 			i++
 		}
-		val := strings.TrimRight(src[start:i], " \t\r")
-		if j := strings.Index(val, " #"); j >= 0 {
-			val = strings.TrimSpace(val[:j])
+		end := start
+		for end < i && (src[end] != '#' || end == 0 || src[end-1] != ' ' && src[end-1] != '\t') {
+			end++
 		}
+		val := strings.TrimRight(src[start:end], " \t\r")
 		lines := 0
 		if i < len(src) && src[i] == '\n' {
 			i++
@@ -203,7 +204,7 @@ func expand(v string, file map[string]string) (string, error) {
 			continue
 		}
 		if i+1 < len(v) && v[i+1] == '(' {
-			end := strings.IndexByte(v[i+2:], ')')
+			end := findCommandEnd(v[i+2:])
 			if end < 0 {
 				return "", fmt.Errorf("unterminated command substitution")
 			}
@@ -250,4 +251,49 @@ func lookup(name string, file map[string]string) string {
 		return v
 	}
 	return os.Getenv(name)
+}
+
+// findCommandEnd returns the index of the ')' closing a $(...) command
+// substitution, ignoring ')' inside quotes, backslash escapes, or nested (...).
+func findCommandEnd(s string) int {
+	depth := 1
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch quote {
+		case '\'':
+			if c == '\'' {
+				quote = 0
+			}
+		case '"':
+			if c == '\\' && i+1 < len(s) {
+				i++
+			} else if c == '$' && i+1 < len(s) && s[i+1] == '(' {
+				n := findCommandEnd(s[i+2:])
+				if n < 0 {
+					return -1
+				}
+				i += 2 + n
+			} else if c == '"' {
+				quote = 0
+			}
+		default:
+			switch c {
+			case '\\':
+				if i+1 < len(s) {
+					i++
+				}
+			case '\'', '"':
+				quote = c
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 {
+					return i
+				}
+			}
+		}
+	}
+	return -1
 }

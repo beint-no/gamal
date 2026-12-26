@@ -600,3 +600,164 @@ proxy:
 		t.Error("worker has a proxy")
 	}
 }
+
+func TestEmptyClearSectionIsNotAVariable(t *testing.T) {
+	cfg := loadFixture(t, "service: shop\nservers: [127.0.0.1]\nenv:\n  clear:\n    # PORT: 8080\n", "")
+	if len(cfg.Env.Clear) != 0 {
+		t.Errorf("env %q, want none", cfg.Env.Clear)
+	}
+}
+
+func TestDestinationCanReplaceHostWithHosts(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "config/deploy.yml", "service: shop\nservers: [127.0.0.1]\nproxy:\n  host: shop.example.com\n")
+	write(t, dir, "config/deploy.staging.yml", "proxy:\n  host:\n  hosts: [a.example.com, b.example.com]\n")
+	cfg, err := config.Load(config.LoadOptions{Root: dir, Destination: "staging", Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a.example.com", "b.example.com"}; !slices.Equal(cfg.Proxy.Hosts, want) {
+		t.Errorf("hosts %q, want %q", cfg.Proxy.Hosts, want)
+	}
+}
+
+func TestServerHostsOfTheWrongKindAreRejected(t *testing.T) {
+	for _, servers := range []string{
+		"{web: {hosts: {10.0.0.1: primary}}}",
+		"{web: {hosts: [[10.0.0.1, 10.0.0.2], 10.0.0.3]}}",
+		"[[10.0.0.1, 10.0.0.2], 10.0.0.3]",
+		"[null]",
+		"[\"\"]",
+		"{web: [10.0.0.1, null]}",
+		"{web: [{\"\": primary}]}",
+	} {
+		dir := t.TempDir()
+		write(t, dir, "config/deploy.yml", "service: shop\nservers: "+servers+"\n")
+		cfg, err := config.Load(config.LoadOptions{Root: dir, Version: "v1"})
+		if err == nil {
+			t.Errorf("%s: accepted as hosts %q", servers, cfg.Hosts())
+		} else if !strings.Contains(err.Error(), "hosts: ") {
+			t.Errorf("%s: got %v", servers, err)
+		}
+	}
+}
+
+func TestProxySSLAcceptsNullClearAndStringBool(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "config/deploy.yml", "service: shop\nservers: [127.0.0.1]\nproxy:\n  host: shop.example.com\n  ssl: true\n")
+	write(t, dir, "config/deploy.staging.yml", "proxy:\n  ssl:\n")
+	cfg, err := config.Load(config.LoadOptions{Root: dir, Destination: "staging", Version: "v1"})
+	if err != nil {
+		t.Fatalf("null ssl overlay: %v", err)
+	}
+	if cfg.Proxy.SSL {
+		t.Error("null ssl overlay left SSL enabled")
+	}
+
+	cfg = loadFixture(t, "service: shop\nservers: [127.0.0.1]\nproxy:\n  host: shop.example.com\n  ssl: \"true\"\n", "")
+	if !cfg.Proxy.SSL {
+		t.Error("string ssl \"true\" did not enable SSL")
+	}
+}
+
+func TestBuilderEmptyArchAndNullAttestations(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "config/deploy.yml", `
+service: shop
+servers: [127.0.0.1]
+builder:
+  driver: docker
+  arch: amd64
+  provenance: mode=min
+  sbom: true
+`)
+	write(t, dir, "config/deploy.staging.yml", `
+builder:
+  arch: []
+  provenance:
+  sbom:
+`)
+	cfg, err := config.Load(config.LoadOptions{Root: dir, Destination: "staging", Version: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Builder.Arches) != 0 {
+		t.Errorf("arches %q, want empty", cfg.Builder.Arches)
+	}
+	if cfg.Builder.Provenance != nil {
+		t.Errorf("provenance %q, want nil", *cfg.Builder.Provenance)
+	}
+	if cfg.Builder.SBOM != nil {
+		t.Errorf("sbom %q, want nil", *cfg.Builder.SBOM)
+	}
+	cmd := join(docker.Build(cfg, false))
+	if strings.Contains(cmd, "--platform") {
+		t.Errorf("unexpected --platform in %s", cmd)
+	}
+	if !strings.Contains(cmd, "--provenance false") || !strings.Contains(cmd, "--sbom false") {
+		t.Errorf("missing default docker-driver attestation flags in %s", cmd)
+	}
+}
+
+func TestRoleNullLoggingInheritsTopLevel(t *testing.T) {
+	cfg := loadFixture(t, `
+service: shop
+logging:
+  driver: syslog
+  options:
+    syslog-address: tcp://127.0.0.1:514
+servers:
+  web:
+    hosts: [127.0.0.1]
+    logging:
+      # driver: json-file
+`, "")
+	want := []string{"--log-driver", "syslog", "--log-opt", "syslog-address=tcp://127.0.0.1:514"}
+	if got := cfg.LoggingArgs(cfg.Roles[0]); !slices.Equal(got, want) {
+		t.Errorf("logging args %q, want %q", got, want)
+	}
+}
+
+func TestRoleSecretAliasOverridesTopLevelWithoutDuplicates(t *testing.T) {
+	cfg := loadFixture(t, `
+service: shop
+servers:
+  web: [127.0.0.1]
+  worker:
+    hosts: [127.0.0.1]
+    env:
+      secret:
+        - DB_PASS:DB_PASS_WORKER
+env:
+  secret:
+    - API_KEY
+    - DB_PASS:DB_PASS_WEB
+`, "API_KEY=k\nDB_PASS_WEB=web\nDB_PASS_WORKER=worker\n")
+	worker := cfg.RoleByName("worker")
+	if want := []string{"API_KEY", "DB_PASS:DB_PASS_WORKER"}; !slices.Equal(worker.Env.Secrets, want) {
+		t.Fatalf("worker secrets %q, want %q", worker.Env.Secrets, want)
+	}
+	vals, keys, err := cfg.ResolvedSecrets(worker.Env.Secrets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := envfile.Encode(vals, keys), "API_KEY=k\nDB_PASS=worker\n"; got != want {
+		t.Errorf("envfile %q, want %q", got, want)
+	}
+
+	// Duplicate target keys passed directly to ResolvedSecrets should not repeat in order.
+	vals, keys, err = cfg.ResolvedSecrets([]string{"DB_PASS:DB_PASS_WEB", "DB_PASS:DB_PASS_WORKER"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"DB_PASS"}; !slices.Equal(keys, want) || vals["DB_PASS"] != "worker" {
+		t.Errorf("resolved %v %q, want [DB_PASS]=worker", vals, keys)
+	}
+}
+
+func TestProxyLogsDirWithTrailingSlashRunDirectory(t *testing.T) {
+	cfg := loadFixture(t, "service: shop\nservers: [127.0.0.1]\nrun_directory: .gamal/\n", "")
+	if got := cfg.ProxyLogsDir(); got != "gamal-proxy-logs" {
+		t.Errorf("ProxyLogsDir = %q, want gamal-proxy-logs", got)
+	}
+}

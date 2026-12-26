@@ -110,3 +110,44 @@ func TestVariableNamesAreASCII(t *testing.T) {
 		t.Errorf("B=%q", got["B"])
 	}
 }
+
+func TestInlineComments(t *testing.T) {
+	got := map[string]string{}
+	src := "EMPTY= # set in production\nSPACE=a # note\nTAB=b\t# note\nHASH=#c#d\nLAST= #"
+	if err := parse(src, got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{"EMPTY": "", "SPACE": "a", "TAB": "b", "HASH": "#c#d", "LAST": ""} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q", k, got[k], want)
+		}
+	}
+}
+
+func TestCommandSubstitutionWithParensAndQuotes(t *testing.T) {
+	got := map[string]string{}
+	src := strings.Join([]string{
+		`QUOTED_SINGLE=$(printf '(ok)')`,
+		`QUOTED_DOUBLE=$(printf "a)b")`,
+		`NESTED=$(echo $(printf hi))`,
+		`NESTED_IN_QUOTES=$(echo "$(printf 'a)b')")`,
+		`ESCAPED=$(printf a\)b)`,
+	}, "\n") + "\n"
+	if err := parse(src, got); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]string{
+		"QUOTED_SINGLE":    "(ok)",
+		"QUOTED_DOUBLE":    "a)b",
+		"NESTED":           "hi",
+		"NESTED_IN_QUOTES": "a)b",
+		"ESCAPED":          "a)b",
+	} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q", k, got[k], want)
+		}
+	}
+	if err := parse("BAD=$(echo \"$(echo hi)\"\n", map[string]string{}); err == nil || !strings.Contains(err.Error(), "unterminated command substitution") {
+		t.Errorf("unterminated nested substitution: got %v", err)
+	}
+}
