@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -155,4 +157,60 @@ func TestCLIExecuteParsing(t *testing.T) {
 			t.Fatalf("unexpected version json:\n%s", buf.String())
 		}
 	})
+}
+
+func TestBuildDetailsRunsLocally(t *testing.T) {
+	dir := t.TempDir()
+	cfgDir := filepath.Join(dir, "config")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(cfgDir, "deploy.yml")
+	cfgBody := `service: app
+servers:
+  web:
+    - 198.51.100.1
+ssh:
+  user: deploy
+  config: false
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dockerStub := `#!/bin/sh
+if [ "$1" = "buildx" ] && [ "$2" = "ls" ]; then
+  echo "default * docker"
+  exit 0
+fi
+echo "unexpected docker args: $*" >&2
+exit 1
+`
+	sshStub := `#!/bin/sh
+echo "unexpected ssh call: $*" >&2
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(binDir, "docker"), []byte(dockerStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "ssh"), []byte(sshStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var buf bytes.Buffer
+	f := &flags{Out: &buf}
+	root := f.rootCommand()
+	if err := root.execute(context.Background(), []string{"-c", cfgPath, "--version", "v1", "build", "details"}, &buf); err != nil {
+		t.Fatalf("build details failed: %v", err)
+	}
+	if !strings.Contains(buf.String(), "default * docker") {
+		t.Fatalf("expected local buildx ls output, got %q", buf.String())
+	}
 }

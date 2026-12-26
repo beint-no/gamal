@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/beint-no/gamal/internal/engine"
+	"github.com/beint-no/gamal/internal/remote"
 )
 
 func (f *flags) cmdApp() *command {
@@ -110,7 +111,7 @@ func (f *flags) cmdBuild() *command {
 			},
 			{use: "pull", short: "Pull app image onto servers", run: f.run(func(ctx context.Context, e *engine.Engine) error { return e.Pull(ctx) })},
 			{use: "details", short: "Show local buildx builders", run: f.run(func(ctx context.Context, e *engine.Engine) error {
-				return e.ServerExec(ctx, []string{"docker", "buildx", "ls"}, false)
+				return e.Exec.Stream(ctx, "", remote.Command{Argv: []string{"docker", "buildx", "ls"}, Dir: e.Cfg.Root}, e.Opt.Out, e.Opt.Err)
 			})},
 		},
 	}

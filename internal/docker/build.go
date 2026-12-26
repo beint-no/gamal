@@ -118,8 +118,8 @@ func cacheSpec(cfg *config.Config) (from, to string) {
 			img = cfg.Image + "-build-cache"
 		}
 		ref := img
-		if cfg.Registry.Server != "" {
-			ref = cfg.Registry.Server + "/" + img
+		if server := strings.TrimRight(cfg.Registry.Server, "/"); server != "" {
+			ref = server + "/" + img
 		}
 		from = "type=registry,ref=" + ref
 		to = "type=registry,ref=" + ref

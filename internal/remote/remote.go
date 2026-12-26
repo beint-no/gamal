@@ -120,8 +120,7 @@ func (m *Manager) logf(format string, args ...any) {
 }
 
 func (m *Manager) Run(ctx context.Context, host string, cmd Command) error {
-	_, err := m.run(ctx, host, cmd, false, nil, nil)
-	return err
+	return m.run(ctx, host, cmd, false, nil, nil)
 }
 
 func (m *Manager) Capture(ctx context.Context, host string, cmd Command) (string, error) {
@@ -134,18 +133,16 @@ func (m *Manager) Capture(ctx context.Context, host string, cmd Command) (string
 		return "dry-run", nil
 	}
 	var stdout bytes.Buffer
-	_, err := m.run(ctx, host, cmd, false, &stdout, nil)
+	err := m.run(ctx, host, cmd, false, &stdout, nil)
 	return strings.TrimSpace(stdout.String()), err
 }
 
 func (m *Manager) Stream(ctx context.Context, host string, cmd Command, stdout, stderr io.Writer) error {
-	_, err := m.run(ctx, host, cmd, false, stdout, stderr)
-	return err
+	return m.run(ctx, host, cmd, false, stdout, stderr)
 }
 
 func (m *Manager) Interactive(ctx context.Context, host string, cmd Command) error {
-	_, err := m.run(ctx, host, cmd, true, os.Stdout, os.Stderr)
-	return err
+	return m.run(ctx, host, cmd, true, os.Stdout, os.Stderr)
 }
 
 func (m *Manager) Upload(ctx context.Context, host, dest, contents string, mode os.FileMode) error {
@@ -216,14 +213,14 @@ func (m *Manager) Close() error {
 	return errors.Join(errs...)
 }
 
-func (m *Manager) run(ctx context.Context, host string, cmd Command, tty bool, stdout, stderr io.Writer) (int, error) {
+func (m *Manager) run(ctx context.Context, host string, cmd Command, tty bool, stdout, stderr io.Writer) error {
 	if m.opt.DryRun {
 		script := cmd.Script
 		if script == "" {
 			script = shell.Join(cmd.Argv)
 		}
 		m.logf("%s", script)
-		return 0, nil
+		return nil
 	}
 	if m.IsLocal(host) {
 		return m.runLocal(ctx, cmd, tty, stdout, stderr)
@@ -231,7 +228,7 @@ func (m *Manager) run(ctx context.Context, host string, cmd Command, tty bool, s
 	return m.runSSH(ctx, host, cmd, tty, stdout, stderr)
 }
 
-func (m *Manager) runLocal(ctx context.Context, cmd Command, tty bool, stdout, stderr io.Writer) (int, error) {
+func (m *Manager) runLocal(ctx context.Context, cmd Command, tty bool, stdout, stderr io.Writer) error {
 	var c *exec.Cmd
 	if len(cmd.Argv) > 0 && cmd.Script == "" {
 		c = exec.CommandContext(ctx, cmd.Argv[0], cmd.Argv[1:]...)
@@ -263,14 +260,14 @@ func (m *Manager) runLocal(ctx context.Context, cmd Command, tty bool, stdout, s
 	}
 	err := c.Run()
 	if err != nil && cmd.IgnoreError {
-		return exitCode(err), nil
+		return nil
 	}
-	return exitCode(err), err
+	return err
 }
 
-func (m *Manager) runSSH(ctx context.Context, host string, cmd Command, tty bool, stdout, stderr io.Writer) (int, error) {
+func (m *Manager) runSSH(ctx context.Context, host string, cmd Command, tty bool, stdout, stderr io.Writer) error {
 	if err := m.ensureControlDir(); err != nil {
-		return 1, err
+		return err
 	}
 	m.mu.Lock()
 	m.opened[host] = struct{}{}
@@ -305,9 +302,9 @@ func (m *Manager) runSSH(ctx context.Context, host string, cmd Command, tty bool
 	}
 	err := c.Run()
 	if err != nil && cmd.IgnoreError {
-		return exitCode(err), nil
+		return nil
 	}
-	return exitCode(err), err
+	return err
 }
 
 func (m *Manager) sshDestination(host string) []string {
@@ -377,14 +374,4 @@ func localIPs() map[string]struct{} {
 		out[ipnet.IP.String()] = struct{}{}
 	}
 	return out
-}
-
-func exitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return ee.ExitCode()
-	}
-	return 1
 }

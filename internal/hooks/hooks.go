@@ -12,18 +12,33 @@ import (
 	"github.com/beint-no/gamal/internal/gitinfo"
 )
 
+func hookPath(cfg *config.Config, name string) string {
+	dir := cfg.HooksPath
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cfg.Root, dir)
+	}
+	return filepath.Join(dir, name)
+}
+
 func Exists(cfg *config.Config, name string) bool {
-	_, err := os.Stat(filepath.Join(cfg.Root, cfg.HooksPath, name))
+	_, err := os.Stat(hookPath(cfg, name))
 	return err == nil
 }
 
 func Run(ctx context.Context, cfg *config.Config, name, performer string, extra map[string]string) error {
-	path := filepath.Join(cfg.Root, cfg.HooksPath, name)
+	path := hookPath(cfg, name)
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
+	}
+	if !filepath.IsAbs(path) {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return err
+		}
+		path = abs
 	}
 	cmd := exec.CommandContext(ctx, path)
 	cmd.Dir = cfg.Root
