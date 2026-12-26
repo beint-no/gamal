@@ -14,6 +14,9 @@ import (
 
 const maxPooledLogBuffer = 64 << 10
 
+// maxLoggedQuery cuts long lists of ids, which can otherwise make up most of a log.
+const maxLoggedQuery = 1024
+
 // recorder notes what was sent to the client, for the access log.
 type recorder struct {
 	http.ResponseWriter
@@ -182,7 +185,11 @@ func (l *accessLog) log(start time.Time, r *http.Request, rec *recorder, info *r
 	b = append(b, `,"scheme":"`...)
 	b = append(b, scheme...)
 	b = append(b, `","query":`...)
-	b = appendJSONString(b, r.URL.RawQuery)
+	query := r.URL.RawQuery
+	if len(query) > maxLoggedQuery {
+		query = query[:maxLoggedQuery] + "..."
+	}
+	b = appendJSONString(b, query)
 	b = appendHeaders(b, info.requestHeaders, r.Header)
 	b = appendHeaders(b, info.responseHeaders, responseHeader)
 	b = append(b, "}\n"...)
