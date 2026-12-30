@@ -47,7 +47,7 @@ var roleRule = rule{keys: map[string]rule{
 
 var topRule = rule{keys: map[string]rule{
 	"service": text, "image": text, "network": text, "retain_containers": whole,
-	"deploy_timeout": duration, "drain_timeout": duration, "stop_timeout": duration, "readiness_delay": duration,
+	"deploy_timeout": duration, "drain_timeout": duration, "lock_timeout": duration, "stop_timeout": duration, "readiness_delay": duration,
 	"require_destination": boolean, "primary_role": text, "allow_empty_roles": boolean,
 	"hooks_path": text, "secrets_path": text, "run_directory": text,
 	"labels": table, "volumes": list, "env": anything, "servers": anything,

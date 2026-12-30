@@ -192,14 +192,15 @@ func (e *Engine) withLock(ctx context.Context, fn func() error) (err error) {
 	if e.holding {
 		return fn()
 	}
-	if err := e.acquireLock(ctx); err != nil {
+	token := hexN(16)
+	if err := e.acquireLock(ctx, token); err != nil {
 		return err
 	}
 	e.holding = true
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
-		if releaseErr := e.releaseLock(releaseCtx); releaseErr != nil {
+		if releaseErr := e.releaseLock(releaseCtx, token); releaseErr != nil {
 			if err == nil {
 				err = fmt.Errorf("release deploy lock: %w", releaseErr)
 			} else {
@@ -212,21 +213,28 @@ func (e *Engine) withLock(ctx context.Context, fn func() error) (err error) {
 	return err
 }
 
-func (e *Engine) acquireLock(ctx context.Context) error {
-	if e.Opt.LockWait {
-		return e.acquireLockWait(ctx)
+func (e *Engine) lockTimeout() time.Duration {
+	if e.Cfg.LockTimeout > 0 {
+		return e.Cfg.LockTimeout
 	}
-	e.Step("Acquiring the deploy lock...")
-	return e.tryLock(ctx)
+	return config.DefaultLockTO
 }
 
-func (e *Engine) acquireLockWait(ctx context.Context) error {
+func (e *Engine) acquireLock(ctx context.Context, token string) error {
+	if e.Opt.LockWait {
+		return e.acquireLockWait(ctx, token)
+	}
+	e.Step("Acquiring the deploy lock...")
+	return e.tryLock(ctx, token)
+}
+
+func (e *Engine) acquireLockWait(ctx context.Context, token string) error {
 	e.Step("Acquiring the deploy lock (waiting up to %s)...", e.Opt.LockWaitTimeout)
 	deadline := time.Now().Add(e.Opt.LockWaitTimeout)
 	shown := false
 	retriedMissing := false
 	for {
-		err := e.runAcquireLock(ctx, "Automatic deploy lock")
+		err := e.runAcquireLock(ctx, "Automatic deploy lock", e.lockTimeout(), token)
 		if err == nil {
 			return nil
 		}
@@ -265,20 +273,24 @@ func (e *Engine) acquireLockWait(ctx context.Context) error {
 	}
 }
 
-func (e *Engine) tryLock(ctx context.Context) error {
-	return e.acquireLockWithMessage(ctx, "Automatic deploy lock")
+func (e *Engine) tryLock(ctx context.Context, token string) error {
+	return e.acquireLockWithMessage(ctx, "Automatic deploy lock", e.lockTimeout(), token)
 }
 
-func (e *Engine) runAcquireLock(ctx context.Context, message string) error {
+func (e *Engine) runAcquireLock(ctx context.Context, message string, ttl time.Duration, token string) error {
 	host := e.Cfg.PrimaryHost()
+	now := time.Now().UTC()
 	details := fmt.Sprintf("Locked by: %s at %s\nVersion: %s\nMessage: %s",
-		e.lockUser(), time.Now().UTC().Format(time.RFC3339), e.Cfg.Version, message)
+		e.lockUser(), now.Format(time.RFC3339), e.Cfg.Version, message)
+	if ttl > 0 {
+		details += "\nExpires: " + now.Add(ttl).Format(time.RFC3339)
+	}
 	b64 := base64.StdEncoding.EncodeToString([]byte(details))
-	return e.runScript(ctx, host, docker.AcquireLock(e.Cfg.LockDir(), b64))
+	return e.runScript(ctx, host, docker.AcquireLock(e.Cfg.LockDir(), b64, ttl, token))
 }
 
-func (e *Engine) acquireLockWithMessage(ctx context.Context, message string) error {
-	err := e.runAcquireLock(ctx, message)
+func (e *Engine) acquireLockWithMessage(ctx context.Context, message string, ttl time.Duration, token string) error {
+	err := e.runAcquireLock(ctx, message, ttl, token)
 	if err != nil && isLockHeld(err) {
 		status, _ := e.LockStatus(ctx)
 		return fmt.Errorf("deploy lock already in place!\n%s", status)
@@ -286,9 +298,9 @@ func (e *Engine) acquireLockWithMessage(ctx context.Context, message string) err
 	return err
 }
 
-func (e *Engine) releaseLock(ctx context.Context) error {
+func (e *Engine) releaseLock(ctx context.Context, token string) error {
 	e.Step("Releasing the deploy lock...")
-	return e.run(ctx, e.Cfg.PrimaryHost(), docker.ReleaseLock(e.Cfg.LockDir()))
+	return e.run(ctx, e.Cfg.PrimaryHost(), docker.ReleaseOwnedLock(e.Cfg.LockDir(), token))
 }
 
 func (e *Engine) LockStatus(ctx context.Context) (string, error) {
@@ -303,7 +315,7 @@ func (e *Engine) LockStatus(ctx context.Context) (string, error) {
 }
 
 func (e *Engine) LockAcquire(ctx context.Context, message string) error {
-	return e.acquireLockWithMessage(ctx, message)
+	return e.acquireLockWithMessage(ctx, message, 0, "")
 }
 
 func (e *Engine) LockRelease(ctx context.Context) error {

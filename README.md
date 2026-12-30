@@ -61,7 +61,7 @@ ssh:
   user: deploy
 ```
 
-Other top-level keys: `retain_containers`, `deploy_timeout`, `drain_timeout`, `readiness_delay`, `stop_timeout`, `primary_role`, `labels`, `logging`, `hooks_path`, `secrets_path`, `run_directory`, and `network` (shared proxy/app Docker network, default `gamal`). `-d <destination>` merges `config/deploy.<destination>.yml` and reads `.gamal/secrets.<destination>`.
+Other top-level keys: `retain_containers`, `deploy_timeout`, `drain_timeout`, `lock_timeout` (default `10m`, or `deploy_timeout + drain_timeout + 5m` when larger; applies only to automatic deploy locks), `readiness_delay`, `stop_timeout`, `primary_role`, `labels`, `logging`, `hooks_path`, `secrets_path`, `run_directory`, and `network` (shared proxy/app Docker network, default `gamal`). `-d <destination>` merges `config/deploy.<destination>.yml` and reads `.gamal/secrets.<destination>`.
 
 Unknown keys and wrong value types are errors. Durations accept seconds (`90`, `0.5`) or `1m30s`; booleans are `true`/`false`; `env` numbers and dates pass as written. A role's `proxy` block overrides individual top-level proxy keys. Only `service` and `servers` are required (`image` defaults to `service`; `registry` with `server`/`username`/`password` is only needed for remote hosts).
 

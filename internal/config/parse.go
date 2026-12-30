@@ -17,6 +17,7 @@ func parse(raw map[string]any) (*Config, error) {
 		RetainContainers: DefaultRetain,
 		DeployTimeout:    DefaultDeployTO,
 		DrainTimeout:     DefaultDrainTO,
+		LockTimeout:      DefaultLockTO,
 		ReadinessDelay:   DefaultReadiness,
 		PrimaryRole:      DefaultPrimaryRole,
 		HooksPath:        DefaultHooks,
@@ -40,6 +41,11 @@ func parse(raw map[string]any) (*Config, error) {
 	}
 	if v, ok := raw["drain_timeout"]; ok {
 		c.DrainTimeout = durationSeconds(v, DefaultDrainTO)
+	}
+	if v, ok := raw["lock_timeout"]; ok && v != nil {
+		c.LockTimeout = durationSeconds(v, DefaultLockTO)
+	} else if min := c.DeployTimeout + c.DrainTimeout + 5*time.Minute; min > c.LockTimeout {
+		c.LockTimeout = min
 	}
 	if v, ok := raw["stop_timeout"]; ok {
 		c.StopTimeout = durationPtr(v)

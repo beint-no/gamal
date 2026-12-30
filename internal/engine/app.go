@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,6 +56,7 @@ func (e *Engine) bootRole(ctx context.Context, host string, role config.Role) er
 			return err
 		}
 		var exists bool
+		var active []string
 		for line := range strings.SplitSeq(out, "\n") {
 			fields := strings.Fields(line)
 			if len(fields) != 2 {
@@ -64,9 +66,17 @@ func (e *Engine) bootRole(ctx context.Context, host string, role config.Role) er
 			if name == targetName {
 				exists = true
 			}
-			if old == "" && (state == "running" || state == "restarting") {
+			if state == "running" || state == "restarting" {
 				if ver := docker.ExtractVersion(name, prefix); ver != "" {
-					old = ver
+					active = append(active, ver)
+				}
+			}
+		}
+		if len(active) > 0 {
+			old = active[0]
+			if len(active) > 1 && role.RunningProxy() {
+				if routed := e.proxyTargetVersion(ctx, host, role); routed != "" && slices.Contains(active, routed) {
+					old = routed
 				}
 			}
 		}
@@ -113,15 +123,37 @@ func (e *Engine) proxyRoutesTo(ctx context.Context, host string, role config.Rol
 	if err != nil || id == "" {
 		return false
 	}
+	targetID := e.proxyTargetID(ctx, host, role)
+	return targetID != "" && targetID == id
+}
+
+func (e *Engine) proxyTargetID(ctx context.Context, host string, role config.Role) string {
 	out, err := e.captureIgnore(ctx, host, docker.ProxyList())
-	if err != nil {
-		return false
+	if err != nil || out == "" {
+		return ""
 	}
 	var services map[string]proxy.ServiceDescription
 	if err := json.Unmarshal([]byte(out), &services); err != nil {
-		return false
+		return ""
 	}
-	return strings.HasPrefix(services[role.ContainerPrefix(e.Cfg)].Target, id+":")
+	target := services[role.ContainerPrefix(e.Cfg)].Target
+	id, _, ok := strings.Cut(target, ":")
+	if !ok {
+		return ""
+	}
+	return id
+}
+
+func (e *Engine) proxyTargetVersion(ctx context.Context, host string, role config.Role) string {
+	id := e.proxyTargetID(ctx, host, role)
+	if id == "" {
+		return ""
+	}
+	name, err := e.captureIgnore(ctx, host, docker.ContainerName(id))
+	if err != nil || name == "" {
+		return ""
+	}
+	return docker.ExtractVersion(strings.TrimPrefix(name, "/"), role.ContainerPrefix(e.Cfg))
 }
 
 func (e *Engine) startNew(ctx context.Context, host string, role config.Role) error {
@@ -249,17 +281,32 @@ func (e *Engine) Stale(ctx context.Context, stop bool) error {
 			// Use one snapshot for both the current version and stale containers.
 			// Docker lists newest first, as in currentVersion. Retained stopped
 			// containers need no stop call; pruning handles their retention.
-			cur := ""
+			var active []string
+			var newestNonPaused string
 			for line := range strings.SplitSeq(out, "\n") {
 				name := strings.Fields(line)
 				if len(name) != 2 || (name[1] != "running" && name[1] != "restarting" && name[1] != "paused") {
 					continue
 				}
 				ver := docker.ExtractVersion(name[0], role.ContainerPrefix(e.Cfg))
-				if cur == "" && name[1] != "paused" {
-					cur = ver
+				if ver == "" {
+					continue
 				}
-				if ver == "" || ver == cur {
+				if newestNonPaused == "" && name[1] != "paused" {
+					newestNonPaused = ver
+				}
+				active = append(active, ver)
+			}
+			cur := newestNonPaused
+			// If an earlier deploy died before stopFailed ran, a newer crash-looping container may sit
+			// ahead of the container still serving traffic. Keep the serving container as current.
+			if len(active) > 1 && role.RunningProxy() {
+				if routed := e.proxyTargetVersion(ctx, host, *role); routed != "" && slices.Contains(active, routed) {
+					cur = routed
+				}
+			}
+			for _, ver := range active {
+				if ver == cur {
 					continue
 				}
 				if stop {

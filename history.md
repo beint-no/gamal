@@ -38,6 +38,7 @@ kept Kamal's names on the host.
 - **0.5.6** simplifies proxy error matching with `errors.AsType`.
 - **0.5.7** cuts query strings over 1,024 characters in the access log.
 - **0.5.8** stops `deadlineBody` from updating HTTP/2 read deadlines after `ServeHTTP` returns, publishes restored proxy routes before starting certificate renewal, clears backend headers on buffered response errors, and removes dead internal code.
+- **0.5.9** survives closed stdout/stderr pipes (`SIGPIPE`) and handles `SIGHUP` so interrupted deploys still stop failed containers and release the deploy lock; expires stale automatic deploy locks after `lock_timeout` (default `10m`) with ownership-checked release; and checks `gamal-proxy` when multiple active containers exist so stale cleanup never stops the serving container.
 
 The configuration format still resembles Kamal's, and parts of the code remain
 adapted from it; the [license](LICENSE) carries its copyright notice. gamal

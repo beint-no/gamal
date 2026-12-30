@@ -1287,3 +1287,123 @@ func TestDoctorChecksProxyRunningAndPrintsFailureHints(t *testing.T) {
 		}
 	})
 }
+
+func TestStopStalePreservesProxyTargetOverNewerCrashLoopingContainer(t *testing.T) {
+	var stopped []string
+	exec := &hostRecordingExecutor{
+		captureFunc: func(_ context.Context, _ string, cmd remote.Command) (string, error) {
+			line := strings.Join(cmd.Argv, " ")
+			switch {
+			case strings.Contains(line, "{{.Names}}\t{{.State}}"):
+				return "app-web-v2\trestarting\napp-web-v1\trunning", nil
+			case strings.HasSuffix(line, "proxyd list --json"):
+				return `{"app-web":{"target":"111111111111:8080"}}`, nil
+			case strings.Contains(line, "container inspect --format {{.Name}} 111111111111"):
+				return "/app-web-v1", nil
+			}
+			return "", nil
+		},
+		runFunc: func(_ context.Context, _ string, cmd remote.Command) error {
+			if len(cmd.Argv) >= 2 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "stop" {
+				stopped = append(stopped, cmd.Argv[len(cmd.Argv)-1])
+			}
+			return nil
+		},
+	}
+	e := &Engine{
+		Cfg: &config.Config{
+			Service: "app", Version: "v3", RunDirectory: ".gamal", Network: "gamal", PrimaryRole: "web",
+			Roles: []config.Role{{Name: "web", Hosts: []string{"local"}, Proxy: &config.Proxy{Enabled: true, AppPort: 8080}}},
+		},
+		Exec: exec,
+		Opt:  Options{Out: io.Discard, Err: io.Discard},
+	}
+	if err := e.StopStale(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(stopped) != 1 || stopped[0] != "app-web-v2" {
+		t.Fatalf("stopped = %v, want [app-web-v2] (must not stop serving app-web-v1)", stopped)
+	}
+}
+
+func TestBootRoleStopsProxyTargetOverNewerCrashLoopingContainer(t *testing.T) {
+	var stopped []string
+	exec := &hostRecordingExecutor{
+		captureFunc: func(_ context.Context, _ string, cmd remote.Command) (string, error) {
+			line := strings.Join(cmd.Argv, " ")
+			switch {
+			case strings.Contains(line, "{{.Names}}\t{{.State}}"):
+				return "app-web-v2\trestarting\napp-web-v1\trunning", nil
+			case strings.HasSuffix(line, "proxyd list --json"):
+				return `{"app-web":{"target":"111111111111:8080"}}`, nil
+			case strings.Contains(line, "container inspect --format {{.Name}} 111111111111"):
+				return "/app-web-v1", nil
+			case strings.HasPrefix(line, "docker run"):
+				return "333333333333", nil
+			}
+			return "", nil
+		},
+		runFunc: func(_ context.Context, _ string, cmd remote.Command) error {
+			if len(cmd.Argv) >= 2 && cmd.Argv[0] == "docker" && cmd.Argv[1] == "stop" {
+				stopped = append(stopped, cmd.Argv[len(cmd.Argv)-1])
+			}
+			return nil
+		},
+	}
+	e := &Engine{
+		Cfg: &config.Config{
+			Service: "app", Version: "v3", RunDirectory: ".gamal", Network: "gamal", PrimaryRole: "web",
+			Roles: []config.Role{{Name: "web", Hosts: []string{"local"}, Proxy: &config.Proxy{Enabled: true, AppPort: 8080}}},
+		},
+		Exec: exec,
+		Opt:  Options{Out: io.Discard, Err: io.Discard},
+	}
+	if err := e.bootRole(context.Background(), "local", e.Cfg.Roles[0]); err != nil {
+		t.Fatal(err)
+	}
+	if len(stopped) != 1 || stopped[0] != "app-web-v1" {
+		t.Fatalf("stopped = %v, want [app-web-v1]", stopped)
+	}
+}
+
+func TestAutomaticLockWritesExpiryAndOwnedReleaseWhileManualLockDoesNot(t *testing.T) {
+	var scripts []string
+	var argvs [][]string
+	exec := &hostRecordingExecutor{
+		runFunc: func(_ context.Context, _ string, cmd remote.Command) error {
+			if cmd.Script != "" {
+				scripts = append(scripts, cmd.Script)
+			}
+			if len(cmd.Argv) > 0 {
+				argvs = append(argvs, cmd.Argv)
+			}
+			return nil
+		},
+	}
+	e := &Engine{
+		Cfg: &config.Config{
+			Service: "app", Version: "v1", RunDirectory: ".gamal", Network: "gamal", PrimaryRole: "web",
+			LockTimeout: 7 * time.Minute,
+			Roles:       []config.Role{{Name: "web", Hosts: []string{"local"}}},
+		},
+		Exec: exec,
+		Opt:  Options{Out: io.Discard, Err: io.Discard},
+	}
+	if err := e.withLock(context.Background(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if len(scripts) != 1 || !strings.Contains(scripts[0], "now + 420") || !strings.Contains(scripts[0], "token.tmp") {
+		t.Fatalf("automatic acquire script missing ttl/token: %v", scripts)
+	}
+	if len(argvs) != 1 || !strings.Contains(argvs[0][2], "token") {
+		t.Fatalf("automatic release did not check ownership token: %v", argvs)
+	}
+
+	scripts = nil
+	if err := e.LockAcquire(context.Background(), "maintenance"); err != nil {
+		t.Fatal(err)
+	}
+	if len(scripts) != 1 || strings.Contains(scripts[0], "> .gamal/lock-app/expires.tmp") || strings.Contains(scripts[0], "> .gamal/lock-app/token.tmp") {
+		t.Fatalf("manual lock unexpectedly wrote expiry/token: %v", scripts)
+	}
+}

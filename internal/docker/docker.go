@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/beint-no/gamal/internal/config"
 	"github.com/beint-no/gamal/internal/shell"
@@ -152,6 +153,10 @@ func Images(repository string) []string {
 
 func InspectHealth(nameOrID string) []string {
 	return []string{"docker", "container", "inspect", "--format", "{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}", nameOrID}
+}
+
+func ContainerName(id string) []string {
+	return []string{"docker", "container", "inspect", "--format", "{{.Name}}", id}
 }
 
 func InspectImageLabel(image, label string) []string {
@@ -439,37 +444,103 @@ func ProxyStartOrRun(cfg *config.Config) string {
 	return "docker container start " + config.ProxyContainerName + " || { " + ProxyRun(cfg) + "; }"
 }
 
-func AcquireLock(dir, detailsB64 string) string {
-	quotedDir := shell.Quote(dir)
-	var b strings.Builder
-	if parent := path.Dir(dir); parent != "" && parent != "." {
-		b.WriteString("mkdir -p ")
-		b.WriteString(shell.Quote(parent))
-		b.WriteString(" && ")
+func lockFlockPath(dir string) string {
+	clean := path.Clean(dir)
+	return path.Join(path.Dir(clean), "."+path.Base(clean)+".flock")
+}
+
+func lockRemoveFiles(clean string) string {
+	return "rm -f " + strings.Join([]string{
+		shell.Quote(path.Join(clean, "details")),
+		shell.Quote(path.Join(clean, "expires")),
+		shell.Quote(path.Join(clean, "token")),
+		shell.Quote(path.Join(clean, "details.tmp")),
+		shell.Quote(path.Join(clean, "expires.tmp")),
+		shell.Quote(path.Join(clean, "token.tmp")),
+	}, " ")
+}
+
+func withHostFlock(flockFile, body string) string {
+	return "_gamal_lock() { " + body + "; }; " +
+		"if command -v flock >/dev/null 2>&1; then " +
+		"( flock 9 || exit 1; _gamal_lock ) 9>" + shell.Quote(flockFile) + "; " +
+		"else _gamal_lock; fi"
+}
+
+func AcquireLock(dir, detailsB64 string, ttl time.Duration, token string) string {
+	clean := path.Clean(dir)
+	quotedDir := shell.Quote(clean)
+	quotedDetails := shell.Quote(path.Join(clean, "details"))
+	quotedExpires := shell.Quote(path.Join(clean, "expires"))
+	quotedToken := shell.Quote(path.Join(clean, "token"))
+	quotedDetailsTmp := shell.Quote(path.Join(clean, "details.tmp"))
+	quotedExpiresTmp := shell.Quote(path.Join(clean, "expires.tmp"))
+	quotedTokenTmp := shell.Quote(path.Join(clean, "token.tmp"))
+	removeFiles := lockRemoveFiles(clean)
+
+	var body strings.Builder
+	body.WriteString("if ! mkdir " + quotedDir + " 2>/dev/null; then ")
+	body.WriteString("test -d " + quotedDir + " || exit 1; ")
+	body.WriteString("exp=; ")
+	body.WriteString("if [ -r " + quotedExpires + " ]; then IFS= read -r exp < " + quotedExpires + " 2>/dev/null || exp=; fi; ")
+	body.WriteString("case \"$exp\" in ''|*[!0-9]*) exp= ;; esac; ")
+	body.WriteString("now=$(date +%s) || exit 1; ")
+	body.WriteString("if [ -z \"$exp\" ] || [ \"$now\" -lt \"$exp\" ]; then exit " + strconv.Itoa(LockHeldExitCode) + "; fi; ")
+	body.WriteString("( printf '  Replacing expired deploy lock:\\n' >&2; ")
+	body.WriteString("if [ -r " + quotedDetails + " ]; then base64 -d < " + quotedDetails + " >&2 2>/dev/null; printf '\\n' >&2; fi ) || true; ")
+	body.WriteString(removeFiles + " && rmdir " + quotedDir + " || exit 1; ")
+	body.WriteString("mkdir " + quotedDir + " 2>/dev/null || { test -d " + quotedDir + " && exit " + strconv.Itoa(LockHeldExitCode) + "; exit 1; }; ")
+	body.WriteString("fi; ")
+
+	var writeMeta strings.Builder
+	writeMeta.WriteString("printf '%s\\n' " + shell.Quote(detailsB64) + " > " + quotedDetailsTmp + " && mv " + quotedDetailsTmp + " " + quotedDetails)
+	if token != "" {
+		writeMeta.WriteString(" && printf '%s\\n' " + shell.Quote(token) + " > " + quotedTokenTmp + " && mv " + quotedTokenTmp + " " + quotedToken)
 	}
-	b.WriteString("{ mkdir ")
-	b.WriteString(quotedDir)
-	b.WriteString(" || { test -d ")
-	b.WriteString(quotedDir)
-	b.WriteString(" && exit ")
-	b.WriteString(strconv.Itoa(LockHeldExitCode))
-	b.WriteString("; exit 1; }; } && printf '%s\\n' ")
-	b.WriteString(shell.Quote(detailsB64))
-	b.WriteString(" > ")
-	b.WriteString(shell.Quote(path.Join(dir, "details")))
+	if ttl > 0 {
+		ttlSec := int64((ttl + time.Second - 1) / time.Second)
+		writeMeta.WriteString(" && now=$(date +%s) && printf '%s\\n' \"$((now + " + strconv.FormatInt(ttlSec, 10) + "))\" > " + quotedExpiresTmp + " && mv " + quotedExpiresTmp + " " + quotedExpires)
+	}
+	body.WriteString("{ " + writeMeta.String() + "; } || { " + removeFiles + "; rmdir " + quotedDir + " 2>/dev/null; exit 1; }")
+
+	var b strings.Builder
+	if parent := path.Dir(clean); parent != "" && parent != "." {
+		b.WriteString("mkdir -p " + shell.Quote(parent) + " && ")
+	}
+	b.WriteString(withHostFlock(lockFlockPath(clean), body.String()))
 	return b.String()
 }
 
 func ReleaseLock(dir string) []string {
-	return []string{"sh", "-c",
-		"test -d " + shell.Quote(dir) + " || exit " + strconv.Itoa(LockMissingExitCode) + "; " +
-			"rm -f " + shell.Quote(path.Join(dir, "details")) + " && rmdir " + shell.Quote(dir),
+	clean := path.Clean(dir)
+	quotedDir := shell.Quote(clean)
+	body := "test -d " + quotedDir + " || exit " + strconv.Itoa(LockMissingExitCode) + "; " +
+		lockRemoveFiles(clean) + " && rmdir " + quotedDir
+	script := "test -d " + quotedDir + " || exit " + strconv.Itoa(LockMissingExitCode) + "; " +
+		withHostFlock(lockFlockPath(clean), body)
+	return []string{"sh", "-c", script}
+}
+
+func ReleaseOwnedLock(dir, token string) []string {
+	if token == "" {
+		return ReleaseLock(dir)
 	}
+	clean := path.Clean(dir)
+	quotedDir := shell.Quote(clean)
+	quotedToken := shell.Quote(path.Join(clean, "token"))
+	body := "test -d " + quotedDir + " || exit 0; " +
+		"cur=; if [ -r " + quotedToken + " ]; then IFS= read -r cur < " + quotedToken + " 2>/dev/null || cur=; fi; " +
+		"[ \"$cur\" = " + shell.Quote(token) + " ] || exit 0; " +
+		lockRemoveFiles(clean) + " && rmdir " + quotedDir
+	script := "test -d " + quotedDir + " || exit 0; " +
+		withHostFlock(lockFlockPath(clean), body)
+	return []string{"sh", "-c", script}
 }
 
 func LockStatus(dir string) []string {
+	clean := path.Clean(dir)
 	return []string{"sh", "-c",
-		"test -d " + shell.Quote(dir) + " || exit " + strconv.Itoa(LockMissingExitCode) + "; " +
-			"base64 -d < " + shell.Quote(path.Join(dir, "details")),
+		"test -d " + shell.Quote(clean) + " || exit " + strconv.Itoa(LockMissingExitCode) + "; " +
+			"base64 -d < " + shell.Quote(path.Join(clean, "details")),
 	}
 }
