@@ -20,6 +20,7 @@ const (
 	DefaultRetain      = 5
 	DefaultDeployTO    = 30 * time.Second
 	DefaultDrainTO     = 30 * time.Second
+	DefaultLockTO      = 10 * time.Minute
 	DefaultReadiness   = 7 * time.Second
 	DefaultRestart     = "unless-stopped"
 	DefaultPrimaryRole = "web"
@@ -43,6 +44,7 @@ type Config struct {
 	RetainContainers   int
 	DeployTimeout      time.Duration
 	DrainTimeout       time.Duration
+	LockTimeout        time.Duration
 	StopTimeout        *time.Duration
 	ReadinessDelay     time.Duration
 	RequireDestination bool

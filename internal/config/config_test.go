@@ -761,3 +761,48 @@ func TestProxyLogsDirWithTrailingSlashRunDirectory(t *testing.T) {
 		t.Errorf("ProxyLogsDir = %q, want gamal-proxy-logs", got)
 	}
 }
+
+func TestLockTimeoutDefaultsAndValidation(t *testing.T) {
+	cfg := loadFixture(t, "service: shop\nservers: [127.0.0.1]\n", "")
+	if cfg.LockTimeout != config.DefaultLockTO {
+		t.Fatalf("default LockTimeout = %s, want %s", cfg.LockTimeout, config.DefaultLockTO)
+	}
+
+	cfg = loadFixture(t, "service: shop\nservers: [127.0.0.1]\ndeploy_timeout: 180\ndrain_timeout: 30\n", "")
+	if cfg.LockTimeout != config.DefaultLockTO {
+		t.Fatalf("reai-sized LockTimeout = %s, want %s", cfg.LockTimeout, config.DefaultLockTO)
+	}
+
+	cfg = loadFixture(t, "service: shop\nservers: [127.0.0.1]\ndeploy_timeout: 10m\ndrain_timeout: 1m\n", "")
+	if want := 16 * time.Minute; cfg.LockTimeout != want {
+		t.Fatalf("scaled LockTimeout = %s, want %s", cfg.LockTimeout, want)
+	}
+
+	cfg = loadFixture(t, "service: shop\nservers: [127.0.0.1]\nlock_timeout: 5m\n", "")
+	if want := 5 * time.Minute; cfg.LockTimeout != want {
+		t.Fatalf("explicit LockTimeout = %s, want %s", cfg.LockTimeout, want)
+	}
+
+	for _, yml := range []string{
+		"service: shop\nservers: [127.0.0.1]\nlock_timeout: 0\n",
+		"service: shop\nservers: [127.0.0.1]\nlock_timeout: -5s\n",
+	} {
+		dir := t.TempDir()
+		write(t, dir, "config/deploy.yml", yml)
+		_, err := config.Load(config.LoadOptions{Root: dir, Version: "v1", SkipSecrets: true})
+		if err == nil || !strings.Contains(err.Error(), "lock_timeout must be greater than zero") {
+			t.Fatalf("%q: got %v, want positive lock_timeout error", yml, err)
+		}
+	}
+
+	dir := t.TempDir()
+	write(t, dir, "config/deploy.yml", "service: shop\nservers: [127.0.0.1]\nlock_timeout: 5m\n")
+	write(t, dir, "config/deploy.staging.yml", "lock_timeout:\n")
+	cfg, err := config.Load(config.LoadOptions{Root: dir, Destination: "staging", Version: "v1", SkipSecrets: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LockTimeout != config.DefaultLockTO {
+		t.Fatalf("null overlay LockTimeout = %s, want %s", cfg.LockTimeout, config.DefaultLockTO)
+	}
+}

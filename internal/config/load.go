@@ -225,6 +225,9 @@ func (c *Config) Validate() error {
 	if c.RetainContainers < 1 {
 		return fmt.Errorf("must retain at least 1 container")
 	}
+	if c.LockTimeout <= 0 {
+		return fmt.Errorf("lock_timeout must be greater than zero")
+	}
 	if c.DockerDriver() && len(c.Builder.Arches) > 1 {
 		return fmt.Errorf("the docker driver does not support multiple arches")
 	}

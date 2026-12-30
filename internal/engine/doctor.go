@@ -124,6 +124,7 @@ func (e *Engine) ConfigDump(redact bool) map[string]any {
 		"volumes":           e.Cfg.Volumes,
 		"retain_containers": e.Cfg.RetainContainers,
 		"deploy_timeout":    e.Cfg.DeployTimeout.String(),
+		"lock_timeout":      e.Cfg.LockTimeout.String(),
 		"secret_keys":       secrets,
 	}
 	if redact {
