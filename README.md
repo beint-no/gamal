@@ -125,6 +125,6 @@ gamal proxy image     # optional: prebuild so reboot only swaps containers
 gamal proxy reboot    # builds before stopping; ~1s refused connections; preserves state/certs/logs
 ```
 
-## History
+## History and license
 
-Started as a Go port of Kamal; see [history.md](history.md).
+[Project history](history.md) · [ReAI Open Source License](LICENSE)
